@@ -235,9 +235,8 @@ def test_daemon_catch_up_on_start(bracket):
     d = Daemon(bracket.root, out=io.StringIO())
     d.start_observer()
     try:
-        for _ in range(100):
-            if d.mem.inbox.cursor("old", "journaled") == 1:
-                break
+        deadline = time.monotonic() + 10      # slow CI runners
+        while d.mem.inbox.cursor("old", "journaled") != 1 and time.monotonic() < deadline:
             time.sleep(0.02)
         assert d.mem.inbox.cursor("old", "journaled") == 1
     finally:

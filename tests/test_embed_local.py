@@ -131,11 +131,12 @@ def test_large_backlog_warms_in_background(bracket, monkeypatch):
                      embed_docs=cnt.docs, embed_query=cnt.query)
     with pytest.raises(search.Warming):
         idx.ensure(ent, inline_max=1)
-    for _ in range(100):
-        if cnt.calls >= len(ent):
-            break
+    key = (str(idx.path), idx.model)
+    deadline = time.monotonic() + 10           # wait for the worker to finish, writes included
+    while key in search._WARMING and time.monotonic() < deadline:
         time.sleep(0.02)
-    time.sleep(0.05)
+    assert key not in search._WARMING, "background warm-up did not finish"
+    assert cnt.calls >= len(ent)
     assert len(idx.ensure(ent, inline_max=1)) == len(ent)       # now served from the cache
     fused, kw, em, note = search.hybrid("bracket", ent, idx)
     assert em is not None and note == ""

@@ -406,9 +406,8 @@ def test_worker_thread_runs_jobs(mem):
     w = Worker(mem, lambda m, s, t: done.append(s) or {}, backoff=0.01)
     w.start()
     w.submit("s1", "idle")
-    for _ in range(100):
-        if done:
-            break
+    deadline = time.monotonic() + 10          # slow CI runners
+    while not done and time.monotonic() < deadline:
         time.sleep(0.02)
     w.stop()
     assert done == ["s1"]
