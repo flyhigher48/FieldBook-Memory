@@ -36,6 +36,7 @@ import math
 import os
 import random
 import re
+import threading
 import shutil
 import socket
 import statistics
@@ -581,10 +582,11 @@ class ChatClient:
             raise Blocked("request contains local identifying text; not sent")
         key = hashlib.sha256(body).hexdigest()
         cf = self.cache / f"{key}.json"
-        if cf.exists():
+        hit_text = _read_cache(cf)
+        if hit_text is not None:
             with self._lock:
                 self.cached += 1
-            return json.loads(cf.read_text(encoding="utf-8"))["text"]
+            return hit_text
         if self.transport == self._post and not (self.base_url and self.model):
             raise BudgetExhausted("no endpoint: pass --base-url and --model (or set FIELDBOOK_BENCH_BASE_URL and "
                                   "FIELDBOOK_BENCH_MODEL, or the observer's MEMORY_LLM_*)")
@@ -615,8 +617,20 @@ class ChatClient:
         text = strip_think(msg.get("content") or "").strip()
         if text:                          # never cache an empty reply
             self.cache.mkdir(parents=True, exist_ok=True)
-            cf.write_text(json.dumps({"model": self.model, "text": text}), encoding="utf-8")
+            # write then rename: a parallel worker never sees a half-written file
+            tmp = cf.with_name(f"{cf.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps({"model": self.model, "text": text}), encoding="utf-8")
+            os.replace(tmp, cf)
         return text
+
+
+def _read_cache(cf: Path) -> str | None:
+    """A cached reply, or None if there is none or the file is unreadable."""
+    try:
+        text = json.loads(cf.read_text(encoding="utf-8"))["text"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return text if isinstance(text, str) and text else None
 
 
 # Official LongMemEval judge prompts (MIT, xiaowu0162/LongMemEval src/evaluation/evaluate_qa.py).

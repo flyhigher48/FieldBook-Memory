@@ -234,3 +234,17 @@ def test_build_facts_uses_observer_extraction(benchdir):
     (eid, u), = mapping.items()
     assert eid.startswith("F-") and u["sid"] == "D1" and u["tids"] == ["D1:1"]
     assert "pottery" in u["text"]
+
+
+def test_cache_ignores_half_written_file(tmp_path):
+    t, sent = _fake(["fresh answer"])
+    c = bl.ChatClient("m", key="k", transport=t, cache_dir=tmp_path / "c")
+    payload = {"model": "m", "temperature": 0, "max_tokens": 64,
+               "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]}
+    key = bl.hashlib.sha256(bl.json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
+    (tmp_path / "c").mkdir()
+    (tmp_path / "c" / f"{key}.json").write_text("", encoding="utf-8")   # another worker mid-write
+    assert c.chat("s", "u", max_tokens=64) == "fresh answer"
+    assert len(sent) == 1 and c.cached == 0
+    assert c.chat("s", "u", max_tokens=64) == "fresh answer" and c.cached == 1   # now a complete file
+    assert not list((tmp_path / "c").glob("*.tmp"))
