@@ -1,0 +1,24 @@
+# pytest on Linux and Windows, plus a graph lint of the sample vault.
+stages: [test]
+
+.pytest: &pytest
+  stage: test
+  script:
+    - python -m pip install --quiet ".[test]"
+    - python -m pytest -q
+    - python -m fieldbook_memory --root tests/fixtures/sample-project lint --fail
+
+test:linux:
+  <<: *pytest
+  image: python:3.11-slim
+  variables:
+    MEMORY_GLOBAL_DIR: ""
+
+test:windows:
+  <<: *pytest
+  tags: [saas-windows-medium-amd64]     # or your own Windows runner's tag
+  variables:
+    MEMORY_GLOBAL_DIR: ""
+  before_script:
+    # Windows runners use PowerShell; make sure a Python >= 3.11 is first on PATH.
+    - python --version

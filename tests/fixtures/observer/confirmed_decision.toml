@@ -1,0 +1,15 @@
+trigger = "idle"
+
+[[expect]]
+kind = "decision"
+match = ["C3D10M"]
+
+[mock]
+candidates = """
+{"candidates": [
+ {"kind": "decision", "title": "Use C3D10M in the bracket fillet region", "statement": "Mesh the bracket fillet region with C3D10M elements instead of C3D4.", "state": "decided",
+  "evidence": [{"msg": "m3", "speaker": "user", "quote": "Yes, use C3D10M for the fillet region from now on, the C3D4 results were useless."}],
+  "rationale": "C3D4 linear tets are overly stiff in bending.", "rationale_evidence": [{"msg": "m2", "speaker": "assistant", "quote": "Linear tetrahedra (C3D4) are overly stiff in bending."}],
+  "links": [{"rel": "applies_to", "to": "part-invented-id"}], "tags": ["mesh"]}
+]}
+"""

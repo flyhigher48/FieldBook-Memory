@@ -1,0 +1,560 @@
+# Project-knowledge benchmark: FEA of aerospace brackets (engineering pack).
+# Notes are synthetic. `key` is symbolic; build.py maps it to the real ID.
+# Question types: fact, why, current, history, conflict, mistake.
+
+[project]
+name = "fea"
+packs = ["engineering"]
+constants = { units = "N, mm, s, tonne, MPa", solver = "Abaqus 2024" }
+noise = 150
+
+[[entity]]
+type = "part"
+name = "Bracket Rev C"
+aliases = ["BRK-C"]
+
+[[entity]]
+type = "part"
+name = "Hinge Arm"
+aliases = ["HA-2"]
+
+[[entity]]
+type = "part"
+name = "Pump Housing"
+
+[[entity]]
+type = "part"
+name = "Wing Rib 7"
+aliases = ["rib 7"]
+
+[[entity]]
+type = "part"
+name = "Drive Shaft"
+
+[[entity]]
+type = "part"
+name = "Gearbox Cover"
+
+[[entity]]
+type = "part"
+name = "Cable Clamp"
+
+[[entity]]
+type = "material"
+name = "Al 7075-T6"
+
+[[entity]]
+type = "material"
+name = "Ti-6Al-4V"
+
+[[entity]]
+type = "material"
+name = "Cast iron GJL-250"
+
+[[entity]]
+type = "load_case"
+name = "LC1 static 5 kN"
+
+[[entity]]
+type = "load_case"
+name = "LC3 thermal soak"
+
+[[entity]]
+type = "model_file"
+name = "bracket_static.inp"
+
+[[entity]]
+type = "solver"
+name = "Abaqus 2024"
+
+# ---- bracket ----------------------------------------------------------------
+
+[[note]]
+key = "d_brk_elem_old"
+kind = "decision"
+title = "Use C3D4 linear tets for the bracket"
+text = "Mesh the whole bracket with linear tetrahedra C3D4 for the first quick model."
+why = "Fast turnaround for the concept review."
+applies_to = ["part:Bracket Rev C"]
+q = [
+  { q = "what element type did the bracket use before we changed it?", type = "history" },
+]
+
+[[note]]
+key = "d_brk_elem"
+kind = "decision"
+title = "Use C3D10M in the bracket fillets"
+text = "Mesh the fillet region of the bracket with C3D10M modified quadratic tetrahedra."
+why = "Plain quadratic tets lock volumetrically under the bolt-head contact; the modified formulation handles contact pressure smoothly."
+applies_to = ["part:Bracket Rev C", "model_file:bracket_static.inp"]
+supersedes = "d_brk_elem_old"
+links = [["verified_by", "v_brk_conv"]]
+q = [
+  { q = "which tetrahedral formulation do we mesh the rounded corners of BRK-C with?", type = "current", must = ["C3D10M"] },
+  { q = "why not ordinary second-order tets where the bolt head presses on the bracket?", type = "why" },
+]
+
+[[note]]
+key = "v_brk_conv"
+kind = "verification"
+title = "Bracket fillet mesh convergence"
+text = "Converged at a 0.5 mm seed: peak von Mises changed 1.5 % between 0.7 and 0.5 mm."
+why = "Three seeds, 1.0 / 0.7 / 0.5 mm, C3D10M, LC1."
+applies_to = ["part:Bracket Rev C"]
+quantities = [{ name = "peak von Mises change", value = 1.5, unit = "%", criterion = "<2%", passed = true }]
+q = [
+  { q = "is the stress at the bracket corner radius mesh-independent, and at what element size?", type = "fact", must = ["0.5"] },
+]
+
+[[note]]
+key = "l_brk_chatter"
+kind = "lesson"
+title = "Contact chatter at the bolt head stalls Step-2"
+text = "Step-2 of the bracket model stops with TOO MANY ATTEMPTS MADE FOR THIS INCREMENT."
+why = "The bolt-head contact opens and closes every iteration (chatter)."
+fix = "Add contact stabilization with a factor of 1e-4 on the bolt-head pair."
+signatures = ["TOO MANY ATTEMPTS MADE FOR THIS INCREMENT"]
+applies_to = ["part:Bracket Rev C"]
+q = [
+  { q = "the bracket job keeps cutting back the increment until it gives up in the second step, what fixed it last time?", type = "mistake", must = ["1e-4"] },
+  { q = "too many attempts made for this increment", type = "fact" },
+]
+
+[[note]]
+key = "a_brk_bc"
+kind = "assumption"
+title = "Bracket bolt holes fully fixed"
+text = "The bolt holes of the bracket are fully fixed (all six DOF) in the static model."
+why = "Conservative for stress at the fillet; valid for static loads only."
+applies_to = ["part:Bracket Rev C"]
+links = [["contradicts", "a_brk_bc_alt"]]
+q = [
+  { q = "how is the bracket held in the static analysis?", type = "conflict" },
+]
+
+[[note]]
+key = "a_brk_bc_alt"
+kind = "assumption"
+title = "Bracket bolts as couplings to the washer face"
+text = "The bracket bolts are modelled as kinematic couplings from the hole edge to the washer face, free to rotate."
+why = "Matches the test rig, where the bolts were not torqued to spec."
+applies_to = ["part:Bracket Rev C"]
+q = [
+  { q = "are the fastener holes on BRK-C clamped rigidly or allowed to rotate?", type = "conflict" },
+]
+
+[[note]]
+key = "v_brk_test"
+kind = "verification"
+title = "Bracket strain-gauge correlation"
+text = "Model strains at gauges SG1 to SG4 are within 6 % of the rig test under LC1."
+why = "Four rosettes on the fillet, LC1 5 kN, static."
+applies_to = ["part:Bracket Rev C", "load_case:LC1 static 5 kN"]
+quantities = [{ name = "max strain difference", value = 6, unit = "%", criterion = "<10%", passed = true }]
+q = [
+  { q = "how well does the bracket simulation match the physical test measurements?", type = "fact", must = ["6"] },
+]
+
+[[note]]
+key = "a_lc1"
+kind = "assumption"
+title = "LC1 applied through a distributing coupling"
+text = "The 5 kN of LC1 is applied at the lug through a distributing coupling, not as a point load."
+why = "A point load gives a singular stress at the lug."
+applies_to = ["load_case:LC1 static 5 kN", "part:Bracket Rev C"]
+q = [
+  { q = "how do we introduce the 5 kN force into the lug without a stress singularity?", type = "why" },
+]
+
+[[note]]
+key = "a_7075"
+kind = "assumption"
+title = "Al 7075-T6 linear elastic"
+text = "Al 7075-T6 is linear elastic, E = 71.7 GPa, nu = 0.33, below 400 MPa."
+why = "Material datasheet; peak stress stays below yield in LC1."
+applies_to = ["material:Al 7075-T6", "part:Bracket Rev C"]
+q = [
+  { q = "what stiffness and Poisson ratio do we use for the bracket aluminium?", type = "fact", must = ["71.7"] },
+]
+
+# ---- hinge arm ----------------------------------------------------------------
+
+[[note]]
+key = "d_hinge_elem"
+kind = "decision"
+title = "Hex mesh C3D8R with enhanced hourglass control for the hinge arm"
+text = "Sweep-mesh the hinge arm with reduced-integration hexahedra C3D8R and enhanced hourglass control."
+why = "The arm is sweepable, and hexes give cheaper runs than tets for the parameter study."
+applies_to = ["part:Hinge Arm"]
+q = [
+  { q = "what brick elements does HA-2 use and what keeps them from zero-energy modes?", type = "fact", must = ["C3D8R"] },
+]
+
+[[note]]
+key = "l_hinge_hourglass"
+kind = "lesson"
+title = "Hourglassing at the hinge eye"
+text = "EXCESSIVE DISTORTION AT 12 INTEGRATION POINTS near the hinge eye; artificial energy above 10 % of internal energy."
+why = "Default hourglass control with one element through the eye wall."
+fix = "Use enhanced hourglass control and at least three elements through the eye wall."
+signatures = ["EXCESSIVE DISTORTION AT INTEGRATION POINTS"]
+applies_to = ["part:Hinge Arm"]
+q = [
+  { q = "I'm coarsening the mesh around the hole in the hinge arm to speed things up, anything to watch?", type = "mistake" },
+  { q = "the artificial strain energy is way too high in the arm model", type = "mistake" },
+]
+
+[[note]]
+key = "a_hinge_pin"
+kind = "assumption"
+title = "Hinge pin as a rigid kinematic coupling"
+text = "The hinge pin is a kinematic coupling to a reference node; pin bending is ignored."
+why = "The pin is ten times stiffer than the arm eye."
+applies_to = ["part:Hinge Arm"]
+q = [
+  { q = "do we model the flexibility of the pin in the hinge?", type = "fact" },
+]
+
+# ---- pump housing ---------------------------------------------------------------
+
+[[note]]
+key = "d_pump_elem"
+kind = "decision"
+title = "Quadratic tets C3D10 for the pump housing"
+text = "Mesh the pump housing with C3D10 quadratic tetrahedra."
+why = "The cast geometry with internal cores cannot be hex-meshed."
+applies_to = ["part:Pump Housing"]
+q = [
+  { q = "why is the casting meshed with tetrahedra instead of bricks?", type = "why" },
+]
+
+[[note]]
+key = "l_pump_eigen"
+kind = "lesson"
+title = "Negative eigenvalues from the pump gasket"
+text = "NEGATIVE EIGENVALUES IN THE SYSTEM MATRIX at the flange of the pump housing."
+why = "The gasket was meshed with continuum elements with almost no thickness stiffness."
+fix = "Model the gasket with GK3D8 gasket elements and a defined thickness behaviour."
+signatures = ["NEGATIVE EIGENVALUES IN THE SYSTEM MATRIX"]
+applies_to = ["part:Pump Housing"]
+q = [
+  { q = "the solver warns the stiffness matrix is not positive definite at the pump flange seal", type = "mistake", must = ["GK3D8"] },
+]
+
+[[note]]
+key = "a_pump_mat"
+kind = "assumption"
+title = "Cast iron GJL-250 linear up to 150 MPa"
+text = "Grey cast iron GJL-250 is linear elastic, E = 110 GPa, valid up to 150 MPa tension."
+why = "Grey iron is non-linear in tension above about 60 % of its strength."
+applies_to = ["part:Pump Housing", "material:Cast iron GJL-250"]
+q = [
+  { q = "up to what tensile stress can we trust a linear material model for the housing casting?", type = "fact", must = ["150"] },
+]
+
+# ---- wing rib -------------------------------------------------------------------
+
+[[note]]
+key = "d_rib_shell"
+kind = "decision"
+title = "S4R5 shells for wing rib 7"
+text = "Model wing rib 7 with S4R5 thin shells at the 2 mm mid-surface."
+why = "Thin-walled rib; reduced-integration thin shells are accurate and cheap."
+applies_to = ["part:Wing Rib 7"]
+q = [
+  { q = "is rib 7 a solid or a surface model?", type = "fact", must = ["S4R5"] },
+]
+
+[[note]]
+key = "l_rib_rbm"
+kind = "lesson"
+title = "Rigid body motion of the rib in Step-1"
+text = "RIGID BODY MOTION DETECTED in Step-1 of the wing rib model before contact closes."
+why = "The rib is held only by contact, which is open at the start."
+fix = "Add soft springs at the lightening holes during Step-1 and remove them in Step-2."
+signatures = ["RIGID BODY MOTION DETECTED"]
+applies_to = ["part:Wing Rib 7"]
+q = [
+  { q = "the rib floats away in the first step because nothing holds it until contact closes", type = "mistake" },
+]
+
+[[note]]
+key = "d_surrogate"
+kind = "decision"
+title = "Gaussian-process surrogate for rib thickness sweeps"
+text = "Use a Gaussian-process surrogate for rib thickness studies with up to six parameters."
+why = "Each FE run takes 40 minutes; 60 runs train a surrogate good to 3 %."
+applies_to = ["part:Wing Rib 7"]
+q = [
+  { q = "how do we explore many rib gauge combinations without running every simulation?", type = "fact" },
+]
+
+[[note]]
+key = "l_surrogate_extrap"
+kind = "lesson"
+title = "Surrogate extrapolation gave negative stress"
+text = "The rib surrogate predicted negative von Mises stress for thicknesses below the training range."
+why = "Gaussian processes revert to the mean outside the data; nothing checked the bounds."
+fix = "Reject surrogate queries outside the training bounds and run the FE model instead."
+applies_to = ["part:Wing Rib 7"]
+q = [
+  { q = "can I ask the rib meta-model about a 1.2 mm web, thinner than anything we simulated?", type = "mistake" },
+]
+
+# ---- drive shaft ------------------------------------------------------------------
+
+[[note]]
+key = "d_shaft_elem"
+kind = "decision"
+title = "C3D20R at the drive shaft keyway"
+text = "Use C3D20R quadratic hexahedra around the drive shaft keyway."
+why = "The keyway root is a stress concentration that needs quadratic elements."
+applies_to = ["part:Drive Shaft"]
+q = [
+  { q = "which elements resolve the stress raiser at the slot in the shaft?", type = "fact", must = ["C3D20R"] },
+]
+
+[[note]]
+key = "l_shaft_increment"
+kind = "lesson"
+title = "Drive shaft torque step too abrupt"
+text = "TIME INCREMENT REQUIRED IS LESS THAN THE MINIMUM SPECIFIED when the full torque is applied in one step."
+why = "The key contact closes suddenly under full torque."
+fix = "Ramp the torque over two steps: 10 % to close the contact, then the rest."
+signatures = ["TIME INCREMENT REQUIRED IS LESS THAN THE MINIMUM SPECIFIED"]
+applies_to = ["part:Drive Shaft"]
+q = [
+  { q = "I'll apply the whole 900 Nm on the shaft in a single step to save time", type = "mistake" },
+]
+
+[[note]]
+key = "a_ti_plastic"
+kind = "assumption"
+title = "Ti-6Al-4V bilinear plasticity"
+text = "Ti-6Al-4V uses bilinear isotropic hardening, yield 880 MPa, tangent modulus 1.2 GPa."
+why = "Overload cases exceed yield locally at the shaft spline."
+applies_to = ["material:Ti-6Al-4V", "part:Drive Shaft"]
+q = [
+  { q = "what yield strength and hardening do we give the titanium alloy?", type = "fact", must = ["880"] },
+]
+
+# ---- gearbox cover -------------------------------------------------------------------
+
+[[note]]
+key = "d_cover_preload_old"
+kind = "decision"
+title = "Gearbox cover bolt preload 8 kN"
+text = "Preload each gearbox cover bolt to 8 kN."
+why = "Supplier recommendation for M8 class 8.8."
+applies_to = ["part:Gearbox Cover"]
+q = [
+  { q = "what bolt preload did the gearbox cover use before the leak?", type = "history" },
+]
+
+[[note]]
+key = "d_cover_preload"
+kind = "decision"
+title = "Gearbox cover bolt preload 10 kN"
+text = "Preload each gearbox cover bolt to 10 kN."
+why = "At 8 kN the gasket separated during the thermal soak (LC3)."
+applies_to = ["part:Gearbox Cover", "load_case:LC3 thermal soak"]
+supersedes = "d_cover_preload_old"
+links = [["derived_from", "l_cover_gasket"]]
+q = [
+  { q = "how tight are the cover fasteners on the gearbox now?", type = "current", must = ["10"] },
+  { q = "I'm setting the gearbox lid screws to 8 kN as the supplier says", type = "mistake" },
+]
+
+[[note]]
+key = "l_cover_gasket"
+kind = "lesson"
+title = "Gasket separation under the thermal soak"
+text = "The gearbox cover gasket opened by 0.05 mm during LC3 at 8 kN preload."
+why = "Thermal expansion of the aluminium cover relieves the bolt load."
+fix = "Raise the preload to 10 kN and re-check the gasket pressure."
+applies_to = ["part:Gearbox Cover", "load_case:LC3 thermal soak"]
+q = [
+  { q = "why did the lid seal leak when the gearbox got hot?", type = "why" },
+]
+
+[[note]]
+key = "l_cover_contact"
+kind = "lesson"
+title = "Severe discontinuity iterations at the cover gasket"
+text = "SEVERE DISCONTINUITY ITERATIONS DID NOT CONVERGE at the gasket face of the gearbox cover."
+why = "Hard contact between the cover and the gasket face."
+fix = "Use a softened exponential pressure-overclosure at the gasket face."
+signatures = ["SEVERE DISCONTINUITY ITERATIONS DID NOT CONVERGE"]
+applies_to = ["part:Gearbox Cover"]
+q = [
+  { q = "contact at the lid sealing face won't converge, open/close flip-flopping", type = "mistake", must = ["exponential"] },
+]
+
+[[note]]
+key = "a_lc3"
+kind = "assumption"
+title = "LC3 thermal soak is a uniform 85 °C"
+text = "LC3 applies a uniform 85 °C temperature field; no gradients."
+why = "Soak test data showed less than 3 °C spread after 2 hours."
+applies_to = ["load_case:LC3 thermal soak"]
+q = [
+  { q = "do we model a temperature gradient in the hot soak case?", type = "fact", must = ["85"] },
+]
+
+# ---- cable clamp -------------------------------------------------------------------
+
+[[note]]
+key = "d_clamp_mat"
+kind = "decision"
+title = "Spring steel 51CrV4 for the cable clamp"
+text = "Make the cable clamp from spring steel 51CrV4."
+why = "The tongue must flex 2 mm thousands of times without yielding."
+applies_to = ["part:Cable Clamp"]
+q = [
+  { q = "what alloy is the cable clamp made of and why?", type = "why" },
+]
+
+[[note]]
+key = "v_clamp_fatigue"
+kind = "verification"
+title = "Cable clamp fatigue margin"
+text = "Fatigue safety factor 1.4 at 10 million cycles at the clamp tongue root."
+why = "Goodman correction, 2 mm deflection amplitude."
+applies_to = ["part:Cable Clamp"]
+quantities = [{ name = "fatigue safety factor", value = 1.4, unit = "-", criterion = ">1.25", passed = true }]
+q = [
+  { q = "will the clamp tongue survive ten million flexes?", type = "fact", must = ["1.4"] },
+]
+
+[[note]]
+key = "l_clamp_material"
+kind = "lesson"
+title = "Material card name mismatch in the clamp model"
+text = "MATERIAL SPRING_STEEL NOT FOUND when submitting the cable clamp job."
+why = "The section referred to SPRING_STEEL but the material was named 51CRV4."
+fix = "Rename the material card to match the section assignment."
+signatures = ["MATERIAL NOT FOUND"]
+applies_to = ["part:Cable Clamp"]
+q = [
+  { q = "the clamp input deck fails on submit saying it can't find the material", type = "mistake" },
+]
+
+# ---- process, HPC, solver --------------------------------------------------------------
+
+[[note]]
+key = "p_seed"
+kind = "practice"
+title = "Record the mesh seed in every verification"
+text = "Every verification states the mesh seed and the element type."
+why = "Convergence claims cannot be compared otherwise."
+q = [
+  { q = "what must a convergence write-up always mention?", type = "fact" },
+]
+
+[[note]]
+key = "p_datacheck"
+kind = "practice"
+title = "Run a datacheck before submitting"
+text = "Always run abaqus datacheck before a full submission."
+why = "It catches missing materials and section errors in seconds instead of after the queue wait."
+q = [
+  { q = "anything to do before I send a big job to the cluster queue?", type = "mistake" },
+]
+
+[[note]]
+key = "p_units"
+kind = "practice"
+title = "Use N, mm, s, tonne, MPa consistently"
+text = "All models use N, mm, s, tonne and MPa; steel density is 7.85e-9 tonne/mm3."
+why = "Mixing unit systems gave a wrong mass once."
+q = [
+  { q = "I'm adding steel with density 7850 to the shaft modal model", type = "mistake", must = ["7.85e-9"] },
+]
+
+[[note]]
+key = "l_density"
+kind = "lesson"
+title = "Natural frequencies off by a factor of a million"
+text = "The first mode of the shaft came out at 0.0004 Hz."
+why = "Density was entered as 7850 (kg/m3) in a tonne-mm model."
+fix = "Enter density in tonne/mm3: 7.85e-9 for steel."
+applies_to = ["part:Drive Shaft"]
+links = [["related", "p_units"]]
+q = [
+  { q = "my eigenfrequencies are absurdly low, like millihertz", type = "mistake" },
+]
+
+[[note]]
+key = "p_scratch"
+kind = "practice"
+title = "Write solver scratch to /scratch"
+text = "Point the solver scratch directory at /scratch/$USER, never the home directory."
+why = "Home has a 50 GB quota; one large job fills it."
+q = [
+  { q = "where should temporary solver files go on the cluster?", type = "fact" },
+]
+
+[[note]]
+key = "l_quota"
+kind = "lesson"
+title = "Job killed by the home quota"
+text = "A 12 h run was killed at 90 %: disk quota exceeded in the home directory."
+why = "Scratch files defaulted to the working directory under home."
+fix = "Set scratch to /scratch/$USER in abaqus_v6.env."
+links = [["related", "p_scratch"]]
+q = [
+  { q = "my cluster run died near the end with a disk full message", type = "mistake" },
+]
+
+[[note]]
+key = "p_licence"
+kind = "practice"
+title = "At most two concurrent 16-core jobs"
+text = "Run at most two 16-core jobs at the same time."
+why = "The site licence has 50 tokens; a 16-core job takes 21."
+q = [
+  { q = "how many parallel analyses can I launch at once?", type = "fact" },
+]
+
+[[note]]
+key = "l_licence"
+kind = "lesson"
+title = "Jobs queued forever waiting for licence tokens"
+text = "Three jobs sat in the queue for a day with no error."
+why = "Licence tokens were exhausted by a third 16-core job."
+fix = "Check tokens with abaqus licensing lmstat before submitting more."
+links = [["related", "p_licence"]]
+q = [
+  { q = "my jobs are stuck pending with no error message", type = "mistake" },
+]
+
+[[note]]
+key = "d_solver_version"
+kind = "decision"
+title = "Stay on Abaqus 2024 until 2025 is validated"
+text = "Keep all production models on Abaqus 2024 until the 2025 release passes the validation suite."
+why = "The 2025 release changed default contact stabilization; results differ by up to 4 %."
+applies_to = ["solver:Abaqus 2024"]
+q = [
+  { q = "can we upgrade to the newest solver release for production?", type = "why" },
+]
+
+[[note]]
+key = "p_mesh_quality"
+kind = "practice"
+title = "Check mesh quality before every run"
+text = "Aspect ratio below 10 and Jacobian above 0.6 for every element."
+why = "Bad elements caused two of the last five convergence failures."
+q = [
+  { q = "what element shape limits do we enforce?", type = "fact", must = ["0.6"] },
+]
+
+[[note]]
+key = "p_lc_naming"
+kind = "practice"
+title = "Name load cases LC<n>-<description>"
+text = "Load cases follow the LC1-static-5kN naming."
+why = "Post-processing scripts parse the load-case names."
+q = [
+  { q = "how should I call a new load step so the scripts pick it up?", type = "fact" },
+]

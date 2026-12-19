@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fieldbook-memory"
+version = "0.5.0"
+description = "Local-first, reviewed project memory for AI coding agents: a Markdown knowledge graph with MCP tools and an OpenCode plugin."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{name = "flyhigher48"}]
+keywords = ["mcp", "memory", "coding-agent", "knowledge-graph", "llm", "obsidian", "opencode"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.2,<3", "openai>=1.40"]
+
+[project.urls]
+Homepage = "https://github.com/flyhigher48/FieldBook-Memory"
+Issues = "https://github.com/flyhigher48/FieldBook-Memory/issues"
+
+[project.scripts]
+fieldbook = "fieldbook_memory.__main__:main"
+
+[tool.setuptools]
+packages = ["fieldbook_memory", "fieldbook_memory.observer", "fieldbook_memory.packs", "fieldbook_memory.packs.base",
+            "fieldbook_memory.packs.engineering", "fieldbook_memory.packs.software", "fieldbook_memory.packs.research"]
+
+[tool.setuptools.package-data]
+"fieldbook_memory.packs" = ["*/pack.toml"]
+"fieldbook_memory.packs.base" = ["pack.toml"]
+"fieldbook_memory.packs.engineering" = ["pack.toml"]
+"fieldbook_memory.packs.software" = ["pack.toml"]
+"fieldbook_memory.packs.research" = ["pack.toml"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+onnx = ["onnxruntime>=1.17", "tokenizers>=0.15", "numpy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

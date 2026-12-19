@@ -1,0 +1,4 @@
+{"mid": "u1", "role": "user", "text": "We need semantic search over the memory notes. Any ideas?"}
+{"mid": "a1", "role": "assistant", "text": "We could add Chroma as a local vector store and index every note there."}
+{"mid": "u2", "role": "user", "text": "No, not Chroma. We keep plain Markdown files and add no new runtime dependencies to this package."}
+{"mid": "a2", "role": "assistant", "text": "Understood, I will use the existing OpenAI-compatible embeddings endpoint and cache vectors in a JSON file."}

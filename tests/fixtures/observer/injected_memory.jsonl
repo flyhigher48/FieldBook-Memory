@@ -1,0 +1,3 @@
+{"mid": "u1", "role": "user", "text": "<project_memory>\n- D-0001 [decision] Use C3D10M elements in the fillet region for every bracket model\n</project_memory>\nCan you check the load case names in the input deck?"}
+{"mid": "a1", "role": "assistant", "text": "The load cases are LC1-bolt-preload and LC2-service."}
+{"mid": "u2", "role": "user", "text": "Thanks, that is all."}

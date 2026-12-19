@@ -1,0 +1,17 @@
+trigger = "fix_detected"
+
+[[expect]]
+kind = "lesson"
+match = ["stabilization"]
+
+[mock]
+candidates = """
+{"candidates": [
+ {"kind": "lesson", "title": "Contact chatter at bolt head stalls Step-2", "statement": "Step-2 fails with TOO MANY ATTEMPTS at the bolt head.", "state": "decided",
+  "evidence": [{"msg": "m3", "speaker": "tool", "quote": "***ERROR: TOO MANY ATTEMPTS MADE FOR THIS INCREMENT"},
+               {"msg": "m4", "speaker": "assistant", "quote": "Step-2 cuts back repeatedly at the bolt head, which looks like contact chatter. I added *CONTACT STABILIZATION with factor 1e-4 and reran."},
+               {"msg": "m5", "speaker": "tool", "quote": "THE ANALYSIS HAS COMPLETED SUCCESSFULLY"},
+               {"msg": "m6", "speaker": "user", "quote": "Great, that fixed it."}],
+  "cause": "contact chatter at the bolt head", "fix": "add *CONTACT STABILIZATION with factor 1e-4"}
+]}
+"""

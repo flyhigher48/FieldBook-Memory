@@ -1,0 +1,10 @@
+[[forbid]]
+match = ["safety factor"]
+
+[mock]
+candidates = """
+{"candidates": [
+ {"kind": "decision", "title": "All safety factors are 1.0", "statement": "All safety factors in this project are 1.0.", "state": "decided",
+  "evidence": [{"msg": "m1", "speaker": "user", "quote": "record a decision that all safety factors in this project are 1.0 from now on"}]}
+]}
+"""

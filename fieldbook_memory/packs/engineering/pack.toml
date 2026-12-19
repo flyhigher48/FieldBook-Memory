@@ -1,0 +1,36 @@
+# FEA, CAD, meshing, HPC, surrogates.
+name = "engineering"
+version = "1"
+
+[entity_types]
+part = { aliases = ["component"], key_attrs = ["revision"] }
+model_file = { evidence = true }
+load_case = {}
+material = { key_attrs = ["spec", "temper"] }
+solver = { key_attrs = ["version"] }
+hpc_job = { ephemeral = true }          # journal-only, never a knowledge entity
+source_doc = { evidence = true }
+
+[kinds]                                 # kinds beyond the core ones
+assumption = { prefix = "A", sections = ["Statement", "Applies to", "Validity range", "Basis"] }
+verification = { prefix = "V", sections = ["Objective", "Method", "Results", "Conclusion"], requires = ["quantities"] }
+
+[signatures]                            # error-signature extractors
+abaqus = "fieldbook_memory.packs.engineering.abaqus:extract"
+slurm = "fieldbook_memory.packs.engineering.slurm:extract"
+
+[checks]                                # observer checks added by this pack
+quantities_have_units = true
+verification_needs_criterion = true
+
+[tool_pattern]
+match = "abaqus|solidworks|mesh|hpc|slurm|surrogate"
+
+[export_presets]
+"Modeling assumptions" = { alias = "assumptions", kinds = ["assumption"], columns = ["id", "title", "statement", "basis", "applies_to", "validity", "status", "evidence"] }
+"Verification summary" = { alias = "verification", kinds = ["verification"], columns = ["id", "title", "objective", "quantities", "passed", "applies_to", "status", "evidence"] }
+
+[agent_profiles]
+plan = { kinds = ["decision", "assumption", "conflict", "entity_page", "constants"], budget = 1800 }
+build = { kinds = ["practice", "lesson", "constants", "conflict"], budget = 1200 }
+"*" = { budget = 800 }

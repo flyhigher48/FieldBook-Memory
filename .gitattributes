@@ -1,0 +1,9 @@
+# Evidence hashes are taken over file bytes: keep model files byte-identical on
+# every platform (git's CRLF conversion would make them look "changed" on Windows).
+*.inp -text
+*.msg -text
+*.sta -text
+*.dat -text
+# Memory notes are always written with LF.
+.agent-memory/** text eol=lf
+tests/fixtures/**/.agent-memory/** text eol=lf

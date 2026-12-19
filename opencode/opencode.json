@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "memory": {
+        "type": "local",
+        "command": ["python", "-m", "fieldbook_memory"],
+        "environment": {
+          "MEMORY_LLM_BASE_URL": "http://localhost:8000/v1",
+          "MEMORY_LLM_API_KEY": "{env:LOCAL_LLM_API_KEY}",
+          "MEMORY_LLM_MODEL": "your-served-model-name",
+          "MEMORY_EMBED_MODEL": "",
+          "MEMORY_AUTO_SYNC_AGENTS": "1"
+        },
+        "timeout": { "execution": 600000 }
+      }
+    }
+  }
+}

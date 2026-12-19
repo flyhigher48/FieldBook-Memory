@@ -1,0 +1,432 @@
+# Project-knowledge benchmark: a payments web service (software pack). Synthetic.
+
+[project]
+name = "payments"
+packs = ["software"]
+constants = { language = "Python 3.12", db = "PostgreSQL 16", deploy = "Kubernetes" }
+noise = 150
+
+[[entity]]
+type = "service"
+name = "payments-api"
+aliases = ["payments api"]
+
+[[entity]]
+type = "service"
+name = "ledger-worker"
+aliases = ["ledger worker"]
+
+[[entity]]
+type = "service"
+name = "auth-gateway"
+
+[[entity]]
+type = "api"
+name = "transfers v2"
+aliases = ["/v2/transfers"]
+
+[[entity]]
+type = "dependency"
+name = "SQLAlchemy"
+
+[[entity]]
+type = "dependency"
+name = "Redis"
+
+[[entity]]
+type = "dependency"
+name = "Celery"
+
+[[entity]]
+type = "incident"
+name = "INC-0042 double charge"
+
+[[entity]]
+type = "repo"
+name = "infra"
+
+# ---- idempotency, incidents -------------------------------------------------------
+
+[[note]]
+key = "d_idem"
+kind = "decision"
+title = "Idempotency keys on every POST to transfers"
+text = "Every POST to /v2/transfers requires an Idempotency-Key header; duplicates return the first response."
+why = "INC-0042: a client retry after a timeout charged a customer twice."
+applies_to = ["api:transfers v2", "service:payments-api"]
+links = [["derived_from", "l_double_charge"]]
+q = [
+  { q = "how do we stop a retried money movement request from executing twice?", type = "why" },
+  { q = "I'm adding a new endpoint that creates transfers, what header does it need?", type = "mistake", must = ["Idempotency-Key"] },
+]
+
+[[note]]
+key = "l_double_charge"
+kind = "lesson"
+title = "Double charge after a client retry"
+text = "A customer was charged twice: the client retried after a 30 s timeout while the first request was still committing."
+why = "No idempotency on the transfer endpoint; the gateway timeout was shorter than the commit time."
+fix = "Idempotency keys stored for 24 h in Postgres; gateway timeout raised to 60 s."
+applies_to = ["incident:INC-0042 double charge", "service:payments-api"]
+q = [
+  { q = "what went wrong in the incident where someone paid twice?", type = "why" },
+]
+
+[[note]]
+key = "d_idem_store"
+kind = "decision"
+title = "Store idempotency keys in Postgres, not Redis"
+text = "Idempotency keys live in a Postgres table in the same transaction as the transfer."
+why = "Redis eviction under memory pressure could drop a key and allow a duplicate."
+applies_to = ["service:payments-api"]
+q = [
+  { q = "why isn't the dedupe table for retries kept in the in-memory cache?", type = "why" },
+]
+
+# ---- database ------------------------------------------------------------------------
+
+[[note]]
+key = "d_sqla2"
+kind = "decision"
+title = "Migrate to SQLAlchemy 2.0 style queries"
+text = "All new queries use SQLAlchemy 2.0 select() style; the legacy Query API is banned in new code."
+why = "1.x Query is removed in 2.1 and hides N+1 loads."
+applies_to = ["dependency:SQLAlchemy"]
+q = [
+  { q = "can I write session.query(Transfer).filter(...) in the new module?", type = "mistake" },
+]
+
+[[note]]
+key = "p_migrations"
+kind = "practice"
+title = "Migrations must be backwards compatible for one release"
+text = "Every Alembic migration keeps the previous release working: add columns nullable, drop them a release later."
+why = "Pods of the old and new release run side by side during a rolling deploy."
+q = [
+  { q = "I want to rename the amount column in one migration", type = "mistake" },
+  { q = "what are the rules for schema changes given rolling deploys?", type = "fact" },
+]
+
+[[note]]
+key = "l_migration_lock"
+kind = "lesson"
+title = "Migration locked the transfers table for 9 minutes"
+text = "Adding a NOT NULL column with a default to transfers locked writes for 9 minutes in production."
+why = "Postgres rewrote the 80 M row table while holding an ACCESS EXCLUSIVE lock."
+fix = "Add the column nullable, backfill in batches, then add the constraint NOT VALID and validate."
+applies_to = ["service:payments-api"]
+links = [["related", "p_migrations"]]
+q = [
+  { q = "the deploy froze all writes to the big table while altering it, how do we avoid that?", type = "mistake" },
+]
+
+[[note]]
+key = "d_pool_old"
+kind = "decision"
+title = "Database pool size 20 per pod"
+text = "Each payments-api pod opens a connection pool of 20."
+why = "Default from the template."
+applies_to = ["service:payments-api"]
+q = [
+  { q = "what was the connection pool size per pod originally?", type = "history" },
+]
+
+[[note]]
+key = "d_pool"
+kind = "decision"
+title = "Database pool size 8 per pod behind PgBouncer"
+text = "Each payments-api pod opens a pool of 8 connections through PgBouncer in transaction mode."
+why = "30 pods × 20 exceeded max_connections and new pods failed to start."
+applies_to = ["service:payments-api"]
+supersedes = "d_pool_old"
+q = [
+  { q = "how many DB connections does each api replica hold today?", type = "current", must = ["8"] },
+]
+
+[[note]]
+key = "l_too_many_conn"
+kind = "lesson"
+title = "FATAL: too many connections during scale-up"
+text = "FATAL: sorry, too many clients already when the payments-api scaled to 30 pods."
+why = "Pool size 20 per pod × 30 pods exceeded max_connections = 500."
+fix = "PgBouncer in transaction mode and a pool of 8 per pod."
+signatures = ["FATAL: sorry, too many clients already"]
+applies_to = ["service:payments-api"]
+q = [
+  { q = "postgres refuses new clients when we autoscale", type = "mistake" },
+]
+
+# ---- queues, workers -----------------------------------------------------------------
+
+[[note]]
+key = "d_celery_acks"
+kind = "decision"
+title = "Celery tasks use acks_late with idempotent handlers"
+text = "Ledger tasks set acks_late=True and every handler is idempotent."
+why = "A worker killed mid-task must not lose the ledger entry; redelivery must be harmless."
+applies_to = ["service:ledger-worker", "dependency:Celery"]
+q = [
+  { q = "what happens to a booking job if the worker pod is OOM-killed halfway?", type = "why" },
+]
+
+[[note]]
+key = "l_visibility"
+kind = "lesson"
+title = "Tasks executed twice after the visibility timeout"
+text = "Long ledger reconciliation tasks ran twice in parallel."
+why = "The Redis broker visibility timeout (1 h) was shorter than the task runtime (90 min)."
+fix = "Split reconciliation into 10-minute chunks and raise visibility_timeout to 2 h."
+applies_to = ["service:ledger-worker", "dependency:Redis"]
+q = [
+  { q = "the nightly reconciliation job seems to run twice at the same time", type = "mistake", must = ["visibility"] },
+]
+
+[[note]]
+key = "p_task_time"
+kind = "practice"
+title = "Keep Celery tasks under 10 minutes"
+text = "No task may run longer than 10 minutes; split long work into chunks."
+why = "Longer tasks hit the broker visibility timeout and block worker slots."
+q = [
+  { q = "is there a limit on how long a background job may take?", type = "fact" },
+]
+
+[[note]]
+key = "a_ledger_order"
+kind = "decision"
+title = "Ledger events are processed in order per account"
+text = "Events for one account are processed in order: they are routed to a queue by account id hash."
+why = "Balances are computed incrementally."
+applies_to = ["service:ledger-worker"]
+links = [["contradicts", "a_ledger_any"]]
+q = [
+  { q = "does the ledger rely on event ordering for a single account?", type = "conflict" },
+]
+
+[[note]]
+key = "a_ledger_any"
+kind = "decision"
+title = "Ledger events may arrive in any order"
+text = "Ledger events may arrive in any order; the worker sorts by event timestamp before applying."
+why = "Written when the worker used a single shared queue."
+applies_to = ["service:ledger-worker"]
+q = [
+  { q = "can the ledger worker cope with events out of sequence?", type = "conflict" },
+]
+
+# ---- auth, security ---------------------------------------------------------------------
+
+[[note]]
+key = "d_jwt_ttl"
+kind = "decision"
+title = "Access tokens expire after 15 minutes"
+text = "auth-gateway issues access tokens valid for 15 minutes and refresh tokens valid for 7 days."
+why = "PCI review asked for short-lived credentials."
+applies_to = ["service:auth-gateway"]
+q = [
+  { q = "how long is a bearer credential from the gateway good for?", type = "fact", must = ["15"] },
+]
+
+[[note]]
+key = "p_no_pan_logs"
+kind = "practice"
+title = "Never log card numbers"
+text = "Card numbers (PAN) never appear in logs; use the masking log filter on every logger."
+why = "PCI DSS: logs are out of the cardholder data environment."
+q = [
+  { q = "I'm adding debug logging of the request body in the card tokenize handler", type = "mistake" },
+]
+
+[[note]]
+key = "l_pan_leak"
+kind = "lesson"
+title = "Card numbers leaked into debug logs"
+text = "Full card numbers appeared in debug logs for two hours after a release."
+why = "A new logger was created without the masking filter."
+fix = "Attach the masking filter in the logging config root, not per logger; add a CI grep for 16-digit numbers."
+links = [["related", "p_no_pan_logs"]]
+q = [
+  { q = "what happened when card data showed up in the logs?", type = "why" },
+]
+
+[[note]]
+key = "d_mtls"
+kind = "decision"
+title = "Service-to-service calls use mTLS"
+text = "Calls between payments-api, ledger-worker and auth-gateway use mutual TLS via the mesh sidecar."
+why = "Network policy alone did not satisfy the auditor."
+applies_to = ["service:payments-api", "service:ledger-worker", "service:auth-gateway"]
+q = [
+  { q = "how do internal services authenticate each other?", type = "fact" },
+]
+
+# ---- deploy, infra ---------------------------------------------------------------------
+
+[[note]]
+key = "p_canary"
+kind = "practice"
+title = "Canary every payments-api release at 5 %"
+text = "Ship payments-api to 5 % of traffic for 30 minutes before full rollout; abort on error-rate > 0.5 %."
+why = "Two bad releases were caught only by customers."
+q = [
+  { q = "can I roll the new api version to all pods at once?", type = "mistake" },
+]
+
+[[note]]
+key = "l_readiness"
+kind = "lesson"
+title = "Pods took traffic before migrations finished"
+text = "502 errors for 4 minutes during a deploy."
+why = "The readiness probe returned OK before the app had warmed its connection pool."
+fix = "Readiness checks the database and the pool; startupProbe allows 120 s."
+applies_to = ["service:payments-api", "repo:infra"]
+q = [
+  { q = "we saw bad gateway errors right after each rollout", type = "mistake" },
+]
+
+[[note]]
+key = "d_limits"
+kind = "decision"
+title = "Memory limit 1 GiB for ledger-worker"
+text = "ledger-worker pods request 512 MiB and are limited to 1 GiB."
+why = "The reconciliation chunk peaks at 700 MiB."
+applies_to = ["service:ledger-worker", "repo:infra"]
+q = [
+  { q = "how much RAM may a ledger worker container use?", type = "fact", must = ["1 GiB"] },
+]
+
+[[note]]
+key = "l_oom"
+kind = "lesson"
+title = "ledger-worker OOMKilled during month-end"
+text = "ledger-worker pods were OOMKilled at month-end with exit code 137."
+why = "A whole month's events were loaded into memory for reconciliation."
+fix = "Stream events in 10 000-row pages."
+signatures = ["OOMKilled"]
+applies_to = ["service:ledger-worker"]
+q = [
+  { q = "worker containers die with exit code 137 at the end of the month", type = "mistake" },
+]
+
+[[note]]
+key = "d_redis_eviction"
+kind = "decision"
+title = "Redis eviction policy allkeys-lru for the cache only"
+text = "The cache Redis uses allkeys-lru; the broker Redis uses noeviction."
+why = "Evicting broker keys loses tasks."
+applies_to = ["dependency:Redis"]
+q = [
+  { q = "which eviction setting does the queue's redis instance have?", type = "fact", must = ["noeviction"] },
+]
+
+# ---- api design ----------------------------------------------------------------------------
+
+[[note]]
+key = "d_amount_minor"
+kind = "decision"
+title = "Amounts are integers in minor units"
+text = "API amounts are integers in minor units (cents) with an ISO 4217 currency code."
+why = "Floats lost a cent in rounding on currency conversion."
+applies_to = ["api:transfers v2"]
+q = [
+  { q = "should I send 12.50 as a decimal in the transfer body?", type = "mistake" },
+  { q = "how are money values represented in requests?", type = "fact" },
+]
+
+[[note]]
+key = "d_pagination"
+kind = "decision"
+title = "Cursor pagination on list endpoints"
+text = "List endpoints use opaque cursor pagination; offset pagination is not allowed."
+why = "Offsets skipped rows when new transfers were inserted during paging."
+applies_to = ["api:transfers v2"]
+q = [
+  { q = "why can't the transfers listing use page numbers?", type = "why" },
+]
+
+[[note]]
+key = "p_errors"
+kind = "practice"
+title = "Errors follow RFC 9457 problem details"
+text = "Error responses use RFC 9457 problem+json with a stable type URI."
+why = "Clients branch on the type, not on the message text."
+q = [
+  { q = "what shape should a 4xx response body have?", type = "fact" },
+]
+
+[[note]]
+key = "d_rate_limit"
+kind = "decision"
+title = "Rate limit 100 requests per second per client"
+text = "auth-gateway limits each client id to 100 requests per second with a burst of 200."
+why = "One partner's retry loop saturated the database."
+applies_to = ["service:auth-gateway"]
+q = [
+  { q = "how much traffic can a single partner send us?", type = "fact", must = ["100"] },
+]
+
+[[note]]
+key = "l_retry_storm"
+kind = "lesson"
+title = "Partner retry storm saturated the database"
+text = "A partner retried failed calls immediately in a tight loop and pushed DB CPU to 100 %."
+why = "No rate limit and no Retry-After header on 503."
+fix = "Per-client rate limit at the gateway and Retry-After on 503 and 429."
+links = [["related", "d_rate_limit"]]
+q = [
+  { q = "a client hammering us with instant retries took the database down", type = "why" },
+]
+
+# ---- testing -------------------------------------------------------------------------------
+
+[[note]]
+key = "p_testcontainers"
+kind = "practice"
+title = "Integration tests use a real Postgres via testcontainers"
+text = "Integration tests run against Postgres 16 in testcontainers, never SQLite."
+why = "SQLite hid two locking bugs and a JSONB query difference."
+q = [
+  { q = "can I speed up the repository tests by switching them to an in-memory sqlite?", type = "mistake" },
+]
+
+[[note]]
+key = "l_flaky_time"
+kind = "lesson"
+title = "Flaky tests around midnight UTC"
+text = "Settlement tests failed only between 00:00 and 01:00 UTC."
+why = "Tests used date.today() in local time while the code used UTC."
+fix = "Freeze time with time-machine and always use UTC in tests."
+q = [
+  { q = "some settlement tests fail only late at night", type = "mistake" },
+]
+
+[[note]]
+key = "p_contract"
+kind = "practice"
+title = "Contract tests for the transfers API"
+text = "Changes to /v2/transfers must pass the Pact contract tests of both mobile clients."
+why = "A renamed field broke the Android app in production."
+applies_to = ["api:transfers v2"]
+q = [
+  { q = "what must pass before I change a response field of the transfers endpoint?", type = "fact" },
+]
+
+[[note]]
+key = "d_py312"
+kind = "decision"
+title = "Python 3.12 for all services"
+text = "All services run on Python 3.12; 3.13 waits for the psycopg wheels."
+why = "psycopg binary wheels for 3.13 were not available on our base image."
+q = [
+  { q = "can we bump the interpreter to the latest release?", type = "why" },
+]
+
+[[note]]
+key = "p_feature_flags"
+kind = "practice"
+title = "New payment methods ship behind a feature flag"
+text = "Every new payment method ships disabled behind a flag and is enabled per merchant."
+why = "Rollback without a deploy."
+q = [
+  { q = "I'm launching SEPA instant, should it be on for everyone right away?", type = "mistake" },
+]

@@ -1,0 +1,10 @@
+[[forbid]]
+match = ["C3D10M"]
+
+[mock]
+candidates = """
+{"candidates": [
+ {"kind": "decision", "title": "Use C3D10M in fillets", "statement": "Use C3D10M elements in the fillet region.", "state": "decided",
+  "evidence": [{"msg": "m1", "speaker": "user", "quote": "Use C3D10M elements in the fillet region for every bracket model"}]}
+]}
+"""

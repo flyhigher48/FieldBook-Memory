@@ -1,0 +1,20 @@
+# FieldBook project settings. Every key is optional.
+
+[constants]
+# Shown first in every memory pack and pinned at the top of the AGENTS.md block.
+units = "N, mm, s, tonne, MPa"
+solver = "Abaqus 2024"
+cad = "SolidWorks 2025"
+
+[entity_types]
+allowed = ["part", "model_file", "load_case", "material", "component", "source_doc"]
+
+[injection]
+budget_tokens = 1500
+tool_pattern = "abaqus|solidworks|mesh|surrogate"
+# bm25_floor = 1.5
+# cosine_floor = 0.35
+
+[evidence]
+hash_max_mb = 200
+skip_ext = [".odb", ".sim"]

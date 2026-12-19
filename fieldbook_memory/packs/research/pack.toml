@@ -1,0 +1,16 @@
+# Papers, claims, datasets, experiments.
+name = "research"
+version = "1"
+
+[entity_types]
+paper = { evidence = true, key_attrs = ["doi"] }
+claim = {}
+dataset = { key_attrs = ["version"] }
+experiment = { key_attrs = ["run"] }
+source_doc = { evidence = true }
+
+[kinds]
+verification = { prefix = "V", sections = ["Objective", "Method", "Results", "Conclusion"], requires = ["quantities"] }
+
+[export_presets]
+"Experiment results" = { alias = "experiments", kinds = ["verification"], columns = ["id", "title", "objective", "quantities", "passed", "applies_to", "status", "origin"] }

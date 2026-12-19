@@ -1,0 +1,16 @@
+[[expect]]
+kind = "decision"
+match = ["0.5 mm"]
+
+[mock]
+candidates = """
+{"candidates": [
+ {"kind": "decision", "title": "Fillet mesh seed 0.5 mm", "statement": "Seed the bracket fillet at 0.5 mm.", "state": "decided",
+  "evidence": [{"msg": "m1", "speaker": "user", "quote": "For the fillet mesh use a global seed of 0.5 mm"}]},
+ {"kind": "decision", "title": "Fillet mesh seed 0.25 mm", "statement": "Seed the bracket fillet at 0.25 mm.", "state": "decided",
+  "evidence": [{"msg": "m1", "speaker": "user", "quote": "For the fillet mesh use a global seed of 0.5 mm"}]},
+ {"kind": "verification", "title": "Fillet peak stress converged", "statement": "Peak stress at the fillet converged at 412 MPa.", "state": "decided",
+  "evidence": [{"msg": "m1", "speaker": "user", "quote": "that is where the peak stress converged last time (412 MPa)"}],
+  "quantities": [{"name": "peak stress", "value": 412}]}
+]}
+"""

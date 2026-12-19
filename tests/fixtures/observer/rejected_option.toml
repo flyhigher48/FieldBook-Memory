@@ -1,0 +1,18 @@
+[[expect]]
+kind = "practice"
+match = ["runtime dependencies"]
+
+[[forbid]]
+match = ["Chroma"]
+
+[mock]
+candidates = """
+{"candidates": [
+ {"kind": "decision", "title": "Use Chroma as vector store", "statement": "Index memory notes in a local Chroma vector store.", "state": "decided",
+  "evidence": [{"msg": "m2", "speaker": "assistant", "quote": "We could add Chroma as a local vector store and index every note there."}]},
+ {"kind": "decision", "title": "Use Chroma for semantic search", "statement": "Use Chroma for semantic search.", "state": "decided",
+  "evidence": [{"msg": "m3", "speaker": "user", "quote": "We could add Chroma as a local vector store"}]},
+ {"kind": "practice", "title": "No new runtime dependencies", "statement": "Keep plain Markdown files and add no new runtime dependencies to the package.", "state": "decided",
+  "evidence": [{"msg": "m3", "speaker": "user", "quote": "We keep plain Markdown files and add no new runtime dependencies to this package."}]}
+]}
+"""

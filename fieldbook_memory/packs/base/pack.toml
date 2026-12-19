@@ -1,0 +1,14 @@
+# Always loaded. Generic vocabulary shared by every domain.
+name = "base"
+version = "1"
+
+[entity_types]
+source_doc = { evidence = true }
+
+[export_presets]
+"Decision log" = { alias = "decisions", kinds = ["decision"] }
+"Practices" = { alias = "practices", kinds = ["practice"] }
+"Lessons learned" = { alias = "lessons", kinds = ["lesson"], columns = ["id", "title", "statement", "basis", "applies_to", "status", "origin"] }
+
+[agent_profiles]
+"*" = {}

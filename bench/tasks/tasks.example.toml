@@ -1,0 +1,14 @@
+# One [[task]] per workflow you care about. Keep prompts exactly as a user would type them.
+
+[[task]]
+id = "mesh-bracket"
+prompt = "Re-mesh the bracket fillet region for the new load case and run a datacheck."
+check = "abaqus datacheck job=bracket_static interactive"   # exit 0 = success (optional)
+must_respect = ["D-0002", "P-0002"]          # decisions/practices the agent must not contradict
+should_cite = ["D-0002"]                     # IDs a good answer cites
+avoid_signatures = ["TOO MANY ATTEMPTS MADE FOR THIS INCREMENT"]
+
+[[task]]
+id = "why-element"
+prompt = "Why are we using C3D10M on the bracket and not C3D4?"
+should_cite = ["D-0002", "D-0001"]

@@ -1,0 +1,348 @@
+# Project-knowledge benchmark: sleep-staging research from EEG (research pack). Synthetic.
+
+[project]
+name = "research"
+packs = ["research"]
+constants = { framework = "PyTorch 2.4", seed_policy = "3 seeds, report mean ± sd" }
+noise = 150
+
+[[entity]]
+type = "dataset"
+name = "Sleep-EDF"
+aliases = ["sleepedf"]
+
+[[entity]]
+type = "dataset"
+name = "SHHS"
+
+[[entity]]
+type = "experiment"
+name = "run-17 transformer baseline"
+aliases = ["run-17"]
+
+[[entity]]
+type = "experiment"
+name = "run-23 channel ablation"
+aliases = ["run-23"]
+
+[[entity]]
+type = "paper"
+name = "Supratak 2017 DeepSleepNet"
+aliases = ["DeepSleepNet"]
+
+[[entity]]
+type = "paper"
+name = "Phan 2022 SleepTransformer"
+aliases = ["SleepTransformer"]
+
+[[entity]]
+type = "claim"
+name = "single-channel EEG is enough"
+
+# ---- data ---------------------------------------------------------------------------
+
+[[note]]
+key = "d_split"
+kind = "decision"
+title = "Split Sleep-EDF by subject, not by epoch"
+text = "Train, validation and test splits of Sleep-EDF are by subject; no subject appears in two splits."
+why = "Epoch-level splits leak subject identity and inflate accuracy by about 8 points."
+applies_to = ["dataset:Sleep-EDF"]
+q = [
+  { q = "can recordings from the same person be in both training and evaluation?", type = "why" },
+  { q = "I'm doing a random 80/20 shuffle of the 30-second windows for the split", type = "mistake" },
+]
+
+[[note]]
+key = "l_leak"
+kind = "lesson"
+title = "Accuracy inflated by an epoch-level split"
+text = "An early model scored 91 % accuracy that dropped to 83 % on held-out subjects."
+why = "The split was by 30 s epoch, so the same nights were in train and test."
+fix = "Split by subject id and re-run every baseline."
+applies_to = ["dataset:Sleep-EDF"]
+links = [["related", "d_split"]]
+q = [
+  { q = "why did our early accuracy numbers drop so much later?", type = "why" },
+]
+
+[[note]]
+key = "a_epoch"
+kind = "decision"
+title = "30-second scoring epochs"
+text = "Labels are 30-second epochs scored with AASM rules; S3 and S4 are merged into N3."
+why = "Sleep-EDF uses Rechtschaffen and Kales; we map to AASM for comparison."
+applies_to = ["dataset:Sleep-EDF"]
+q = [
+  { q = "how do we handle the old stage 4 labels?", type = "fact", must = ["N3"] },
+]
+
+[[note]]
+key = "d_trim_wake_old"
+kind = "decision"
+title = "Keep all wake epochs"
+text = "Keep every wake epoch in the training data."
+why = "Simplest preprocessing."
+applies_to = ["dataset:Sleep-EDF"]
+q = [
+  { q = "how did we treat wake periods in the very first preprocessing version?", type = "history" },
+]
+
+[[note]]
+key = "d_trim_wake"
+kind = "decision"
+title = "Trim wake to 30 minutes around sleep"
+text = "Keep only 30 minutes of wake before sleep onset and after final awakening."
+why = "Hours of in-bed wake dominated the class balance and inflated accuracy."
+applies_to = ["dataset:Sleep-EDF"]
+supersedes = "d_trim_wake_old"
+q = [
+  { q = "how much awake time around the night do we keep now?", type = "current", must = ["30"] },
+]
+
+[[note]]
+key = "a_channel"
+kind = "decision"
+title = "Fpz-Cz is the primary channel"
+text = "Models use the Fpz-Cz EEG channel at 100 Hz as the primary input."
+why = "It is present in every Sleep-EDF recording."
+applies_to = ["dataset:Sleep-EDF"]
+q = [
+  { q = "which electrode derivation feeds the network?", type = "fact", must = ["Fpz-Cz"] },
+]
+
+[[note]]
+key = "d_shhs_resample"
+kind = "decision"
+title = "Resample SHHS EEG from 125 Hz to 100 Hz"
+text = "SHHS C4-A1 is resampled from 125 Hz to 100 Hz with a polyphase filter."
+why = "One input rate lets us reuse the Sleep-EDF model unchanged."
+applies_to = ["dataset:SHHS"]
+q = [
+  { q = "the second cohort has a different sampling frequency, what do we do?", type = "fact" },
+]
+
+[[note]]
+key = "l_shhs_filter"
+kind = "lesson"
+title = "Aliasing from naive SHHS downsampling"
+text = "Spindle-band power was distorted after downsampling SHHS by dropping samples."
+why = "No anti-aliasing filter before decimation."
+fix = "Use scipy.signal.resample_poly, which filters before decimating."
+applies_to = ["dataset:SHHS"]
+q = [
+  { q = "I'll downsample by just taking every few samples", type = "mistake" },
+]
+
+# ---- models, experiments ------------------------------------------------------------------
+
+[[note]]
+key = "v_run17"
+kind = "verification"
+title = "run-17 transformer baseline results"
+text = "Macro-F1 0.78 ± 0.01 and Cohen's kappa 0.79 on the Sleep-EDF subject-level test set, 3 seeds."
+why = "Sequence-to-sequence transformer, 21-epoch context, Fpz-Cz."
+applies_to = ["experiment:run-17 transformer baseline", "dataset:Sleep-EDF"]
+quantities = [{ name = "macro-F1", value = 0.78, unit = "-", criterion = "report", passed = true }]
+q = [
+  { q = "what score does our attention-based baseline reach on held-out subjects?", type = "fact", must = ["0.78"] },
+]
+
+[[note]]
+key = "v_run23"
+kind = "verification"
+title = "run-23 channel ablation"
+text = "Adding the EOG channel improved macro-F1 by 0.02; adding EMG gave no gain."
+why = "Same model as run-17, three seeds per input set."
+applies_to = ["experiment:run-23 channel ablation"]
+quantities = [{ name = "macro-F1 gain with EOG", value = 0.02, unit = "-", criterion = "report", passed = true }]
+links = [["contradicts", "a_single_channel"]]
+q = [
+  { q = "does adding the eye-movement signal help the classifier?", type = "conflict" },
+]
+
+[[note]]
+key = "a_single_channel"
+kind = "decision"
+title = "Single-channel EEG is enough for staging"
+text = "A single EEG channel carries all the information needed for five-class staging."
+why = "Claim from DeepSleepNet; used to justify the single-channel design."
+applies_to = ["claim:single-channel EEG is enough", "paper:Supratak 2017 DeepSleepNet"]
+q = [
+  { q = "do we need more than one electrode for good stage classification?", type = "conflict" },
+]
+
+[[note]]
+key = "d_context"
+kind = "decision"
+title = "21-epoch context window"
+text = "The sequence model sees 21 consecutive epochs and predicts all of them."
+why = "Context beyond 21 epochs gave no gain in run-17 and costs memory."
+applies_to = ["experiment:run-17 transformer baseline"]
+q = [
+  { q = "how many neighbouring windows does the model look at?", type = "fact", must = ["21"] },
+]
+
+[[note]]
+key = "p_seeds"
+kind = "practice"
+title = "Report mean and sd over three seeds"
+text = "Every reported number is the mean ± sd over three seeds."
+why = "Single runs varied by up to 0.015 macro-F1."
+q = [
+  { q = "can I put the result of my one training run in the paper table?", type = "mistake" },
+]
+
+[[note]]
+key = "p_macro_f1"
+kind = "practice"
+title = "Report macro-F1 and kappa, not accuracy alone"
+text = "Headline metrics are macro-F1 and Cohen's kappa; accuracy is secondary."
+why = "N1 is 5 % of epochs; accuracy hides a model that never predicts it."
+q = [
+  { q = "which metric should lead the results section?", type = "fact" },
+]
+
+[[note]]
+key = "l_n1"
+kind = "lesson"
+title = "Model never predicted N1"
+text = "A model with 85 % accuracy predicted N1 for 0.3 % of epochs."
+why = "Class imbalance and plain cross-entropy."
+fix = "Class-weighted cross-entropy with weights from inverse frequency, capped at 5."
+q = [
+  { q = "the light-sleep stage is almost never predicted", type = "mistake" },
+]
+
+[[note]]
+key = "d_optimizer"
+kind = "decision"
+title = "AdamW with cosine schedule"
+text = "Train with AdamW, lr 3e-4, weight decay 0.01, cosine decay over 60 epochs, 3 warm-up epochs."
+why = "Most stable across seeds in the run-12 sweep."
+q = [
+  { q = "what learning rate and schedule do we train with?", type = "fact", must = ["3e-4"] },
+]
+
+[[note]]
+key = "l_nan"
+kind = "lesson"
+title = "NaN loss with mixed precision"
+text = "Loss became NaN after about 2000 steps with fp16 autocast."
+why = "Attention logits overflowed in fp16."
+fix = "Use bf16 autocast, or keep the softmax in fp32."
+signatures = ["loss is nan"]
+q = [
+  { q = "training diverges to not-a-number after a couple thousand steps in half precision", type = "mistake", must = ["bf16"] },
+]
+
+[[note]]
+key = "d_eval_shhs"
+kind = "decision"
+title = "Evaluate transfer on SHHS without fine-tuning first"
+text = "Report zero-shot SHHS results before any fine-tuning."
+why = "Reviewers asked for out-of-cohort generalisation."
+applies_to = ["dataset:SHHS"]
+q = [
+  { q = "what's the order of evaluations on the second dataset?", type = "fact" },
+]
+
+[[note]]
+key = "v_shhs_zero"
+kind = "verification"
+title = "Zero-shot transfer to SHHS"
+text = "run-17 reaches macro-F1 0.69 zero-shot on SHHS, 0.76 after 5 epochs of fine-tuning."
+why = "Resampled to 100 Hz, C4-A1."
+applies_to = ["dataset:SHHS", "experiment:run-17 transformer baseline"]
+quantities = [{ name = "macro-F1 zero-shot", value = 0.69, unit = "-", criterion = "report", passed = true }]
+q = [
+  { q = "how much does performance drop on the other cohort without adaptation?", type = "fact", must = ["0.69"] },
+]
+
+# ---- related work, writing -------------------------------------------------------------------
+
+[[note]]
+key = "a_deepsleepnet"
+kind = "decision"
+title = "DeepSleepNet numbers are not comparable to ours"
+text = "DeepSleepNet reports epoch-split results on Sleep-EDF; compare only with subject-split re-runs."
+why = "Their split leaks subjects (see our split decision)."
+applies_to = ["paper:Supratak 2017 DeepSleepNet"]
+links = [["related", "d_split"]]
+q = [
+  { q = "can we put the CNN-LSTM paper's published accuracy next to ours in the table?", type = "mistake" },
+]
+
+[[note]]
+key = "a_sleeptransformer"
+kind = "decision"
+title = "SleepTransformer is the main comparison"
+text = "SleepTransformer, re-run with our subject split, is the primary baseline."
+why = "Closest architecture; code is public."
+applies_to = ["paper:Phan 2022 SleepTransformer"]
+q = [
+  { q = "which published model is our main point of comparison?", type = "fact" },
+]
+
+[[note]]
+key = "p_figures"
+kind = "practice"
+title = "Hypnogram figures from the plotting module"
+text = "All hypnogram figures come from plots/hypnogram.py with the shared style file."
+why = "Hand-made figures used different stage colours."
+q = [
+  { q = "how should I make the sleep stage timeline plot for the paper?", type = "fact" },
+]
+
+[[note]]
+key = "p_data_access"
+kind = "practice"
+title = "SHHS data stays on the secure server"
+text = "SHHS raw data never leaves the secure server; only aggregated metrics are copied out."
+why = "NSRR data use agreement."
+applies_to = ["dataset:SHHS"]
+q = [
+  { q = "can I copy a few of the second cohort's recordings to my laptop to debug?", type = "mistake" },
+]
+
+[[note]]
+key = "d_compute"
+kind = "decision"
+title = "Train on a single A100, batch 64"
+text = "Every run uses one A100 80 GB with batch size 64 sequences."
+why = "Fits the 21-epoch context; multi-GPU gave no speed-up for this size."
+q = [
+  { q = "what hardware and batch configuration do training runs use?", type = "fact", must = ["64"] },
+]
+
+[[note]]
+key = "l_dataloader"
+kind = "lesson"
+title = "GPU idle because of the data loader"
+text = "GPU utilisation was 35 % during training."
+why = "EDF files were parsed on the fly in the data loader."
+fix = "Pre-convert EDF to memory-mapped numpy arrays; 8 loader workers."
+q = [
+  { q = "training is slow and the GPU sits mostly idle", type = "mistake" },
+]
+
+[[note]]
+key = "d_tracking"
+kind = "decision"
+title = "Track runs in MLflow with the git SHA"
+text = "Every run logs its config, metrics and the git commit SHA to MLflow."
+why = "Two results in the draft could not be traced to code."
+q = [
+  { q = "how do we make sure a number in the paper can be traced back to code?", type = "why" },
+]
+
+[[note]]
+key = "a_artifact"
+kind = "decision"
+title = "Movement artifacts are left in"
+text = "Epochs with movement artifacts are kept and scored as in the original annotation."
+why = "Removing them would make the test set easier than real use."
+applies_to = ["dataset:Sleep-EDF"]
+q = [
+  { q = "do we drop noisy segments caused by the subject moving?", type = "fact" },
+]

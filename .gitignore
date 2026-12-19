@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+.obsidian/
+.agent-memory/.cache/
+bench/retrieval/vault/
+bench/knowledge/.vaults/

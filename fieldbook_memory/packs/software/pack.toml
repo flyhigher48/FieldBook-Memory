@@ -1,0 +1,24 @@
+# Repositories, services, APIs, incidents.
+name = "software"
+version = "1"
+
+[entity_types]
+repo = { evidence = true }
+service = { aliases = ["app"], key_attrs = ["version"] }
+api = { key_attrs = ["version"] }
+dependency = { aliases = ["library", "package"], key_attrs = ["version"] }
+incident = {}
+source_doc = { evidence = true }
+
+[signatures]
+python = "fieldbook_memory.packs.software.signatures:python_traceback"
+pytest = "fieldbook_memory.packs.software.signatures:pytest_failures"
+gitlab_ci = "fieldbook_memory.packs.software.signatures:gitlab_ci"
+
+[tool_pattern]
+match = "pytest|npm|pip|uv|cargo|make|docker|kubectl|gitlab|ci"
+
+[agent_profiles]
+plan = { kinds = ["decision", "conflict", "entity_page", "constants"], budget = 1600 }
+build = { kinds = ["practice", "lesson", "constants", "conflict"], budget = 1200 }
+"*" = { budget = 800 }
