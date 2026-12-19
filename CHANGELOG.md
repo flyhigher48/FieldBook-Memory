@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Changed
 - Renamed to FieldBook-Memory: package `fieldbook-memory`, module `fieldbook_memory`, command `fieldbook`, environment variables `FIELDBOOK_*`, caches under `~/.cache/fieldbook`. The vault folder `.agent-memory/`, the `memory_*` tools and the `MEMORY_LLM_*` variables are unchanged.
+- Docs: how to use OpenAI or any OpenAI-compatible `/v1/embeddings` server for embeddings (docs/retrieval.md).
 - The sample vault is now a test fixture (`tests/fixtures/sample-project`); a new project's memory starts empty.
 
 ## [0.5.0] - 2026-12-19

@@ -31,6 +31,26 @@ pack   = constants, warnings, entity pages, then entries by rank until budget_to
 - **Graph ranking (opt-in):** `[retrieval] graph = "both"` adds personalized PageRank from the search hits, so a note linked to several hits can rise above one linked to a single hit. `"ppr"` uses the PageRank score alone. The default, `"bfs"`, keeps the best single path. On the knowledge benchmark (v0.5) `both` gained about 0.02 recall on the dev split but nothing on the test split, so it stays off by default; try it on your own vault with `fieldbook bench knowledge --arms bm25,bm25+ppr`.
 - **Reranker:** the `llm` reranker runs only when there are more than 12 candidates and the scores are flat (top1/top5 < 1.3). It times out after 1.5 s, drops invented IDs and caches results. On any failure the fused order stands.
 
+
+### Embeddings through an API (OpenAI or compatible)
+
+Any server with an OpenAI-style `/v1/embeddings` endpoint works: OpenAI itself, or a local one such as llama.cpp, vLLM, Ollama or text-embeddings-inference. Set it in `.agent-memory/project.toml`:
+
+```toml
+[models.embed]
+provider = "api"                         # use the API, not the local model
+base_url = "https://api.openai.com/v1"   # or your own server, including /v1
+model = "text-embedding-3-small"         # the name the server expects
+api_key = "env:OPENAI_API_KEY"           # read from the environment, never stored here
+```
+
+- **Set `base_url` explicitly.** Without it, embeddings go to `MEMORY_LLM_BASE_URL`, which is often your local chat server.
+- **Environment instead of `project.toml`:** `MEMORY_EMBED_MODEL`, `MEMORY_EMBED_BASE_URL` and `MEMORY_EMBED_API_KEY` override the file.
+- **Check it:** `fieldbook doctor` shows `embeddings  api` and the model and address in use.
+- **Switching models is safe.** Vectors are cached per model, so a new model re-embeds the entries once, in the background for large vaults, with keyword search in the meantime.
+- **What is sent:** the title and text of each entry, and each search query. A hosted service sees your project memory. Secrets are redacted before entries are written, but use a local model or `provider = "local"` if the content must stay on the machine.
+- **Cost:** each entry is embedded once (again only when it changes or you switch models), and each query is one short call. Check your provider's current price per token.
+
 ```
 <project_memory>
 Constants: units N, mm, s, tonne, MPa | solver Abaqus 2024
