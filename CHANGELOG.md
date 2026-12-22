@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format is based on 
 - Docs: how to use OpenAI or any OpenAI-compatible `/v1/embeddings` server for embeddings (docs/retrieval.md).
 - The sample vault is now a test fixture (`tests/fixtures/sample-project`); a new project's memory starts empty.
 
+### Fixed
+- OpenCode and pi: project memory no longer changes the system prompt. It is added to the user message in the outgoing request only, and earlier messages are re-sent unchanged, also after a restart. Before, each new prompt invalidated the provider's prompt cache and changed session ids derived from a hash of the conversation. OpenCode's tool notes now go to the tool result they belong to.
+- `!nomem` now means "no new memory for this turn"; memory attached to earlier messages stays.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

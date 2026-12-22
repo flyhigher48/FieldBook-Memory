@@ -40,7 +40,7 @@ Most agent memory is a pile of auto-extracted facts in a hosted database. FieldB
   - Entry kinds: decisions, practices, assumptions, verifications and lessons.
   - Entities: parts, model files, services, papers…
   - Typed links: `applies_to`, `verified_by`, `fixed_by`, `contradicts`, `supersedes`, …
-- **Context injection:** a token-budgeted `<project_memory>` pack for every model call. Retrieval combines:
+- **Context injection:** a token-budgeted `<project_memory>` pack for every prompt. Retrieval combines:
   - a query planner (named entities, paths, dates, intent);
   - BM25 with optional local embeddings, expanded over the graph;
   - optional splitting of multi-part questions into separate searches;
@@ -108,7 +108,7 @@ your agent (OpenCode / pi / MCP client)
  ├─ MCP server   python -m fieldbook_memory            ← tools: search, record, link, ask, review…
  └─ plugin/extension
         └─ python -m fieldbook_memory daemon            (JSON lines over stdio, no ports)
-              ├─ context         → pack injected into every model call
+              ├─ context         → pack added to each user message sent to the model
               ├─ match_error     → lessons after a failed tool call
               ├─ usage_*         → which injected entries the agent actually used
               └─ observe_append  → .inbox/ → observer (journal → extract → checks → judge → dedupe → proposals/)

@@ -12,7 +12,10 @@ the thin harness-specific layer that calls it.
 Every adapter does the same five things:
 
 1. **inject**: before the model works on a prompt, call `context {query, budget_tokens, agent}` and
-   put `text` into the system prompt; then `usage_injected {session_id, ids, agent, query}`;
+   add `text` to the end of that user message in the outgoing request; then
+   `usage_injected {session_id, ids, agent, query}`. Do not put it in the system prompt, and send the
+   same text with that message on every later call: a change to anything already sent breaks prompt
+   caches and session ids derived from a hash of the conversation;
 2. **tool notes**: before or after engineering tool calls, `context {query, focus_paths}` for the files touched,
    and `match_error {log_text}` on solver errors;
 3. **usage**: IDs the agent cites (assistant text, tool input such as `memory_get D-0002`) go to
@@ -25,5 +28,6 @@ Both adapters set `FIELDBOOK_PYTHON` to the Python that has `fieldbook_memory` i
 the full path to `python.exe`.
 
 The pi adapter follows pi's documented extension API (`docs/extensions.md`). It has been
-type-checked against a stub of that API and exercised with a fake `pi` against the real
-daemon, but not inside pi itself.
+type-checked against pi 1.4.0 and run inside it with a mock model server. It keeps the attached
+memory as custom entries in pi's session file, which pi does not send to the model or show in the
+chat. `fieldbook forget` does not reach these copies: delete the session as well.

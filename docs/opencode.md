@@ -31,9 +31,12 @@
 
 How the plugin behaves:
 
-- **Per model call:** the pack is re-injected on every model call, because it is not stored in history. It is cached per prompt text for 60 s.
-- **Tool notes:** relevant tool calls add up to 3 notes of ≤ 600 tokens each for the current turn. A new prompt clears them.
-- **`!nomem`:** start a prompt with `!nomem` to switch injection off for that turn. The switch is removed before the model sees the prompt.
+- **Where memory goes:** the pack is added to the end of your message, only in the request sent to the model. The chat shows what you typed, and the system prompt is not changed.
+- **Stable requests:** each message gets its pack once. Later calls send the same text again, so provider prompt caches stay valid, and so do session ids that a gateway derives from a hash of the conversation. An edit to a memory entry therefore shows up from your next prompt.
+  - The attached text is kept in OpenCode's plugin storage, so it survives a restart. It is removed when you delete the session while OpenCode has the project open; deleting it with `opencode session delete` while the project is closed leaves the copy in OpenCode's database. `fieldbook forget` does not reach these copies: delete the session as well.
+  - Earlier packs stay in the conversation and use context until compaction. A pack identical to one already there is not repeated.
+- **Tool notes:** relevant tool calls add up to 3 notes to their tool result, in the same way.
+- **`!nomem`:** start a prompt with `!nomem` to add no new memory for that turn. Memory attached to earlier messages stays. The switch is removed before the model sees the prompt.
 - **Fails open:** any daemon problem (missing Python, timeout, crash) results in no injection; the turn is never blocked. A daemon that fails to start is retried after 30 s.
 - **Observer capture:** the plugin keeps the latest message window per session from the context hook and sends only new messages, in chunks of 20.
   - It sends at the `experimental.idle` hook (debounced; older hosts fall back to the `session.execution.succeeded` event), at compaction, at the next model call after a fixed solver error, and at shutdown.
@@ -63,7 +66,8 @@ Two more sources can add your own files to every prompt:
 ## Manual check (there is no automated OpenCode test)
 
 1. Ask about the bracket: the reply should cite D-/A-/V- ids. With `FIELDBOOK_DEBUG=1`, the log shows the daemon starting.
-2. Repeat the prompt with `!nomem`: no ids should appear.
+2. In a new session, send the prompt with `!nomem`: no ids should appear.
 3. Run a job that fails with `***ERROR: TOO MANY ATTEMPTS…`: the next model call should mention the matching lesson.
 4. A prompt like "write a haiku" should get only the constants line.
 5. Agree on something ("yes, use C3D10M in the fillet"), wait 20 s after the reply: `.agent-memory/.inbox/` gets the session, the journal for today appears, and with an observer model configured `/review-memory` lists a proposal quoting you.
+6. Send several prompts through a logging proxy, restarting OpenCode in between: the system prompt and all earlier messages should be identical in every request, and no `<project_memory>` block should show in the chat.

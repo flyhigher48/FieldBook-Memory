@@ -1,8 +1,11 @@
 // FieldBook plugin for OpenCode v2 (@opencode/plugin promise API).
 //
-// Injects a <project_memory> pack into every model call of the agent loop, adds
-// memory about the files being touched before engineering tool calls, and matches
-// solver errors against recorded lessons after them. It also hands the session's
+// Attaches a <project_memory> pack to each user message as the model sees it, adds
+// memory about the files being touched to engineering tool results, and matches
+// solver errors against recorded lessons. Only the outgoing request changes: the chat
+// shows what the user typed. The system prompt is never touched and text sent once is
+// re-sent byte for byte, so provider prompt caches and session ids derived from a hash of
+// the conversation stay valid. It also hands the session's
 // messages to the background observer (journal + quote-checked proposals) at
 // checkpoints: idle (debounced), compaction, a solver fix, and shutdown. All memory
 // logic lives in the Python daemon (`python -m fieldbook_memory daemon`, JSON lines over
@@ -27,7 +30,6 @@ const OBSERVE_CHUNK = 20 // messages per observe_append call
 const DEBUG = env.FIELDBOOK_DEBUG === "1"
 const TOOL_NOTE_BUDGET = 600
 const MAX_NOTES = 3
-const PACK_TTL_MS = 60_000 // re-ask the daemon after a minute so hand edits show up
 const RESTART_BACKOFF_MS = 30_000
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }
@@ -237,25 +239,42 @@ function toWire(messages: readonly any[]): Wire[] {
   return out
 }
 
-// Small LRU with TTL: the context hook runs on EVERY model call in the agent loop.
-class Lru<V> {
-  private m = new Map<string, { v: V; t: number }>()
-  constructor(
-    private cap = 64,
-    private ttl = PACK_TTL_MS,
-  ) {}
-  get(k: string): V | undefined {
-    const hit = this.m.get(k)
-    if (!hit) return undefined
-    this.m.delete(k)
-    if (Date.now() - hit.t > this.ttl) return undefined
-    this.m.set(k, hit)
-    return hit.v
-  }
-  set(k: string, v: V) {
-    this.m.set(k, { v, t: Date.now() })
-    if (this.m.size > this.cap) this.m.delete(this.m.keys().next().value!)
-  }
+// ---- frozen memory -----------------------------------------------------------------------
+// What was attached to one message, kept for the life of the session. "" means the message went
+// out without memory and must stay that way. `q` identifies the agent + query behind a pack.
+type Frozen = { text: string; q?: string }
+
+const userKey = (m: any) => `u:${m.id ? String(m.id) : hash(textOf(m))}`
+// Some model servers restart call ids at call_0 every turn, so the output is part of the key.
+const toolKey = (p: any) => `t:${p.id}:${hash(resultValue(p.result).output)}`
+
+function withNote(result: any, note: string): any {
+  if (result?.type === "content" && Array.isArray(result.value))
+    return { ...result, value: [...result.value, { type: "text", text: note }] }
+  const v = result?.value
+  const text = typeof v === "string" ? v : (JSON.stringify(v) ?? "")
+  return { type: result?.type === "error" ? "error" : "text", value: `${text}\n\n${note}` }
+}
+
+// Copies of the messages with their frozen memory attached; the originals are left alone.
+function attach(messages: readonly any[], frozen: ReadonlyMap<string, Frozen>): any[] {
+  return messages.map((m) => {
+    if (m?.role === "user") {
+      const text = frozen.get(userKey(m))?.text
+      if (!text) return m
+      const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : (m.content ?? [])
+      return { ...m, content: [...content, { type: "text", text: `\n\n${text}` }] } // some APIs join the parts
+    }
+    if (m?.role !== "tool" || !Array.isArray(m.content)) return m
+    let changed = false
+    const content = m.content.map((p: any) => {
+      const text = p?.type === "tool-result" ? frozen.get(toolKey(p))?.text : undefined
+      if (!text) return p
+      changed = true
+      return { ...p, result: withNote(p.result, text) }
+    })
+    return changed ? { ...m, content } : m
+  })
 }
 
 // ---- plugin ------------------------------------------------------------------
@@ -264,14 +283,115 @@ const plugin: Plugin.Plugin = {
   async setup(ctx) {
     const root: string = ctx.location?.directory ?? process.cwd()
     const daemon = new Daemon(root)
-    const packs = new Lru<{ text: string; ids: string[] }>()
-    const injected = new Set<string>() // session + agent + query already counted as injected
+    const frozen = new Map<string, Promise<Map<string, Frozen>>>() // session -> message key -> memory
+    const sentTools = new Map<string, Set<string>>() // tool results already sent, per session
     const usedSeen = new Set<string>() // session + assistant-text hash already scanned for IDs
-    const notes = new Map<string, string[]>() // per-session notes from tool hooks
+    const notes = new Map<string, Array<{ call: string; text: string }>>() // tool notes not attached yet
     const prompts = new Map<string, string>() // last user prompt per session
     const noMem = new Set<string>() // sessions whose current turn started with !nomem
-    const addNote = (s: string, t: string) => {
-      if (t) notes.set(s, [...(notes.get(s) ?? []), t].slice(-MAX_NOTES))
+    const addNote = (s: string, call: string, text: string) => {
+      if (text) notes.set(s, [...(notes.get(s) ?? []), { call, text }])
+    }
+
+    // Frozen memory lives in OpenCode's plugin storage, so a resumed session re-sends the same text.
+    const prefixOf = (sid: string) => `frozen/${sid}/`
+    const loadFrozen = (sid: string): Promise<Map<string, Frozen>> => {
+      let f = frozen.get(sid)
+      if (!f) {
+        f = (async () => {
+          const out = new Map<string, Frozen>()
+          const prefix = prefixOf(sid)
+          try {
+            let after: string | undefined
+            do {
+              const page = await ctx.storage.scan({ prefix, ...(after ? { after } : {}) })
+              for (const e of page.entries) out.set(e.key.slice(prefix.length), e.value as Frozen)
+              after = page.next
+            } while (after)
+          } catch (err) {
+            if (DEBUG) console.error(`[fieldbook] storage: ${(err as Error).message}`)
+          }
+          return out
+        })()
+        frozen.set(sid, f)
+      }
+      return f
+    }
+    const freeze = async (sid: string, key: string, value: Frozen) => {
+      ;(await loadFrozen(sid)).set(key, value)
+      try {
+        await ctx.storage.set(prefixOf(sid) + key, value)
+      } catch (err) {
+        if (DEBUG) console.error(`[fieldbook] storage: ${(err as Error).message}`)
+      }
+    }
+    const dropFrozen = async (sid: string) => {
+      const keys = [...(await loadFrozen(sid)).keys()]
+      frozen.delete(sid)
+      sentTools.delete(sid)
+      for (const k of keys) await ctx.storage.remove(prefixOf(sid) + k)
+    }
+
+    // Decide the memory for the newest user message, once. A message the model has already
+    // answered is history: adding to it now would change what was sent before.
+    const freezePack = async (sid: string, agent: string, messages: readonly any[]) => {
+      const f = await loadFrozen(sid)
+      let i = messages.length - 1
+      while (i >= 0 && messages[i]?.role !== "user") i--
+      if (i < 0 || f.has(userKey(messages[i]))) return
+      if (messages.slice(i + 1).some((m) => m?.role === "assistant")) return
+      const key = userKey(messages[i])
+      const query = (prompts.get(sid) || lastUserText(messages as readonly Msg[])).trim().slice(-4000)
+      if (noMem.has(sid) || !query) return freeze(sid, key, { text: "" })
+      const inWindow = messages.filter((m) => m?.role === "user").map((m) => f.get(userKey(m)))
+      const q = hash(`${agent}\u0000${query}`)
+      // e.g. a background notice in the same turn: that pack is already in the conversation
+      if (inWindow.some((x) => x?.text && x.q === q)) return freeze(sid, key, { text: "" })
+      let text = ""
+      try {
+        const { budget } = await getSettings()
+        const r = await daemon.call<{ text: string; ids?: string[] }>("context", {
+          query,
+          budget_tokens: budget,
+          agent,
+        })
+        text = r.text ?? ""
+        if (r.ids?.length)
+          void daemon
+            .call("usage_injected", { session_id: sid, ids: r.ids, agent, query: query.slice(0, 500) })
+            .catch(() => {})
+      } catch (err) {
+        if (DEBUG) console.error(`[fieldbook] context: ${(err as Error).message}`) // memory must never break the agent
+      }
+      if (inWindow.some((x) => x?.text === text)) text = "" // identical pack already in the conversation
+      await freeze(sid, key, { text, q })
+    }
+
+    // Pin waiting tool notes to the result they belong to, or to the newest new result when the
+    // call has none of its own (code mode). A result that was already sent is never changed.
+    const freezeNotes = async (sid: string, messages: readonly any[]) => {
+      const seen = sentTools.get(sid) ?? new Set<string>()
+      sentTools.set(sid, seen)
+      let start = messages.length
+      while (start > 0 && messages[start - 1]?.role !== "assistant") start--
+      const fresh = messages
+        .slice(start)
+        .filter((m) => m?.role === "tool" && Array.isArray(m.content))
+        .flatMap((m) => m.content as any[])
+        .filter((p) => p?.type === "tool-result" && !seen.has(toolKey(p)))
+      const waiting = notes.get(sid)
+      if (waiting?.length && fresh.length) {
+        notes.delete(sid)
+        const f = await loadFrozen(sid)
+        const byKey = new Map<string, string[]>()
+        for (const n of waiting) {
+          const key = toolKey(fresh.find((p) => String(p.id) === n.call) ?? fresh[fresh.length - 1])
+          byKey.set(key, [...(byKey.get(key) ?? []), n.text])
+        }
+        for (const [key, texts] of byKey)
+          if (!f.has(key)) await freeze(sid, key, { text: [...new Set(texts)].slice(-MAX_NOTES).join("\n\n") })
+      }
+      for (const p of fresh) seen.add(toolKey(p))
     }
 
     // Budget and tool pattern: env wins, then .agent-memory/project.toml, then defaults.
@@ -387,47 +507,20 @@ const plugin: Plugin.Plugin = {
       }),
     )
 
-    // Before every model call: inject the memory pack. It is not stored in history, so it is re-injected each call.
+    // Before every model call: attach memory to the outgoing copy of the messages. It is not stored in
+    // the chat history, so everything attached so far is attached again, unchanged, on each call.
     regs.push(
       await ctx.session.hook("context", async (event) => {
         const sid = String(event.sessionID)
-        // the observer sees what the model sees (minus our injected system text)
-        snaps.set(sid, (event.messages as readonly any[]).slice())
+        const messages = (event.messages as readonly any[]).slice()
+        snaps.set(sid, messages) // the observer sees the conversation without our memory
         if (fixPending.delete(sid)) void flush(sid, "fix_detected")
+        await freezePack(sid, String((event as any).agent ?? ""), messages)
+        await freezeNotes(sid, messages)
+        event.messages = attach(messages, await loadFrozen(sid))
         if (noMem.has(sid)) return
-        const query = (prompts.get(sid) || lastUserText(event.messages as readonly Msg[])).trim().slice(-4000)
-        const agent = String((event as any).agent ?? "")
-        let pack = ""
-        if (query) {
-          const key = `${agent}\u0000${query}`
-          let hit = packs.get(key)
-          if (hit === undefined) {
-            try {
-              const { budget } = await getSettings()
-              const r = await daemon.call<{ text: string; ids?: string[] }>("context", {
-                query,
-                budget_tokens: budget,
-                agent,
-              })
-              hit = { text: r.text, ids: r.ids ?? [] }
-            } catch (err) {
-              if (DEBUG) console.error(`[fieldbook] context: ${(err as Error).message}`)
-              hit = { text: "", ids: [] } // memory must never break the agent
-            }
-            packs.set(key, hit)
-          }
-          pack = hit.text
-          // usage: count an injection once per session/agent/query (the daemon dedupes too)
-          const ukey = `${sid}\u0000${key}`
-          if (hit.ids.length && !injected.has(ukey)) {
-            injected.add(ukey)
-            void daemon
-              .call("usage_injected", { session_id: sid, ids: hit.ids, agent, query: query.slice(0, 500) })
-              .catch(() => {})
-          }
-        }
         // usage: IDs the agent cited in its last answer
-        const said = lastAssistantText(event.messages as readonly Msg[])
+        const said = lastAssistantText(messages as readonly Msg[])
         if (said && MEMORY_ID.test(said)) {
           const skey = `${sid}\u0000${hash(said)}`
           if (!usedSeen.has(skey)) {
@@ -435,8 +528,13 @@ const plugin: Plugin.Plugin = {
             void daemon.call("usage_used", { session_id: sid, text: said.slice(-8000) }).catch(() => {})
           }
         }
-        const text = [pack, ...(notes.get(sid) ?? [])].filter(Boolean).join("\n\n")
-        if (text) event.system.push({ type: "text", text })
+      }),
+    )
+
+    // Side questions reuse the conversation: send the same prefix, decide nothing new.
+    regs.push(
+      await ctx.session.hook("generate", async (event) => {
+        event.messages = attach(event.messages as readonly any[], await loadFrozen(String(event.sessionID)))
       }),
     )
 
@@ -456,7 +554,7 @@ const plugin: Plugin.Plugin = {
             budget_tokens: TOOL_NOTE_BUDGET,
             focus_paths: pathsIn(event.input),
           })
-          if (r.ids?.length) addNote(String(event.sessionID), r.text)
+          if (r.ids?.length) addNote(String(event.sessionID), String(event.id), r.text)
         } catch {
           /* fail open */
         }
@@ -478,7 +576,8 @@ const plugin: Plugin.Plugin = {
         try {
           const r = await daemon.call<{ text: string }>("match_error", { log_text: raw.slice(-20000) })
           addNote(
-            String(event.sessionID),
+            sid,
+            String(event.id),
             r.text ||
               "<memory>No recorded lesson matches this solver error. After fixing it, run /lesson to record it.</memory>",
           )
@@ -494,8 +593,23 @@ const plugin: Plugin.Plugin = {
         const sid = String(event.sessionID)
         snaps.set(sid, (event.messages as readonly any[]).slice())
         await flush(sid, "compaction")
+        event.messages = attach(event.messages as readonly any[], await loadFrozen(sid)) // same prefix as before
       }),
     )
+
+    // A deleted session takes its frozen memory with it.
+    const deleted = new AbortController()
+    regs.push({ dispose: async () => deleted.abort() })
+    void (async () => {
+      try {
+        for await (const ev of ctx.event.subscribe({ types: ["session.deleted"], signal: deleted.signal })) {
+          const sid = (ev as any)?.data?.sessionID
+          if (sid) await dropFrozen(String(sid)).catch(() => {})
+        }
+      } catch {
+        /* stream closed */
+      }
+    })()
 
     // Idle: the session finished its work. Debounced, so a quick follow-up does not trigger a run.
     try {

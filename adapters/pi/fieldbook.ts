@@ -3,8 +3,11 @@
 // Same daemon, same protocol as the OpenCode plugin (`python -m fieldbook_memory daemon`, JSON
 // lines over stdio, protocol 2). What it does, by pi event:
 //
-//   before_agent_start  inject the <project_memory> pack for the prompt into the system
-//                       prompt of this run; count the injection (usage_injected)
+//   context             attach the <project_memory> pack to the newest user message in the
+//                       outgoing request, and count it (usage_injected). The chat and the
+//                       system prompt are not changed, and earlier messages are re-sent with
+//                       the exact text they had, so prompt caches and session ids derived from
+//                       a hash of the conversation stay valid
 //   tool_call           tool input naming a memory ID → usage_used; remember file paths
 //   tool_result         for engineering tools: append memory about the touched files, and
 //                       for solver errors the matching lessons, to the tool result
@@ -157,6 +160,14 @@ function hash(s: string): string {
   return (h >>> 0).toString(36)
 }
 
+// ---- frozen memory ---------------------------------------------------------------------
+// What was attached to one user message ("" = sent without memory). Stored as custom session
+// entries, which pi keeps out of the model context, so a resumed session re-sends the same text.
+const FROZEN = "fieldbook-memory"
+type Frozen = { key: string; text: string }
+
+const userKey = (m: any) => `${m?.timestamp ?? ""}:${hash(textOf(m?.content))}`
+
 // ---- extension -------------------------------------------------------------------------
 export default function (pi: ExtensionAPI) {
   let daemon: Daemon | undefined
@@ -164,7 +175,19 @@ export default function (pi: ExtensionAPI) {
   let budget = BUDGET ?? 1500
   const buffer: Array<{ mid: string; role: string; text: string }> = []
   const toolNotes = new Map<string, string>() // toolCallId -> memory about the touched files
+  const frozen = new Map<string, string>() // user message key -> attached memory
   let sessionId = ""
+
+  const loadFrozen = (ctx: any) => {
+    frozen.clear()
+    try {
+      for (const e of ctx?.sessionManager?.getEntries?.() ?? [])
+        if (e?.type === "custom" && e.customType === FROZEN && e.data?.key)
+          frozen.set(String(e.data.key), String(e.data.text ?? ""))
+    } catch (err) {
+      if (DEBUG) console.error(`[fieldbook] frozen memory: ${(err as Error).message}`)
+    }
+  }
 
   const sid = (ctx: any): string => {
     try {
@@ -187,6 +210,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event: any, ctx: any) => {
     daemon ??= new Daemon(String(ctx?.cwd ?? process.cwd()))
     sessionId = sid(ctx)
+    loadFrozen(ctx)
     try {
       const c = await daemon.call<{ budget_tokens?: number; tool_pattern?: string }>("config", {}, 8000)
       budget = BUDGET ?? c.budget_tokens ?? budget
@@ -196,24 +220,53 @@ export default function (pi: ExtensionAPI) {
     }
   })
 
-  pi.on("before_agent_start", async (event: any, ctx: any) => {
-    const query = String(event?.prompt ?? "").trim().slice(-4000)
-    if (!daemon || !query || query.startsWith("!nomem")) return
+  // Decide the memory for the newest user message, once. A message the model has already answered
+  // is history: adding to it now would change what was sent before.
+  const freezePack = async (messages: any[], ctx: any) => {
+    let i = messages.length - 1
+    while (i >= 0 && messages[i]?.role !== "user") i--
+    if (i < 0 || frozen.has(userKey(messages[i]))) return
+    if (messages.slice(i + 1).some((m) => m?.role === "assistant")) return
+    const query = textOf(messages[i].content).trim().slice(-4000)
+    let text = ""
+    if (daemon && query && !query.startsWith("!nomem")) {
+      try {
+        const r = await daemon.call<{ text: string; ids?: string[] }>("context", {
+          query,
+          budget_tokens: budget,
+          agent: "pi",
+        })
+        text = r.text ?? ""
+        if (r.ids?.length)
+          void daemon
+            .call("usage_injected", { session_id: sid(ctx), ids: r.ids, agent: "pi", query: query.slice(0, 500) })
+            .catch(() => {})
+      } catch (err) {
+        if (DEBUG) console.error(`[fieldbook] context: ${(err as Error).message}`) // memory must never break the agent
+      }
+    }
+    // an identical pack that is still in the conversation is not repeated
+    if (text && messages.some((m) => m?.role === "user" && frozen.get(userKey(m)) === text)) text = ""
+    const entry: Frozen = { key: userKey(messages[i]), text }
+    frozen.set(entry.key, text)
     try {
-      const r = await daemon.call<{ text: string; ids?: string[] }>("context", {
-        query,
-        budget_tokens: budget,
-        agent: "pi",
-      })
-      if (!r.text) return
-      if (r.ids?.length)
-        void daemon
-          .call("usage_injected", { session_id: sid(ctx), ids: r.ids, agent: "pi", query: query.slice(0, 500) })
-          .catch(() => {})
-      return { systemPrompt: `${event.systemPrompt ?? ""}\n\n${r.text}` }
+      pi.appendEntry<Frozen>(FROZEN, entry)
     } catch (err) {
-      if (DEBUG) console.error(`[fieldbook] context: ${(err as Error).message}`)
-      return // memory must never break the agent
+      if (DEBUG) console.error(`[fieldbook] frozen memory: ${(err as Error).message}`)
+    }
+  }
+
+  // Runs before every model call on pi's own deep copy of the messages, so editing them in place
+  // changes only this request. Returning nothing lets pi keep its system messages where they are.
+  pi.on("context", async (event: any, ctx: any) => {
+    const messages: any[] = event?.messages ?? []
+    await freezePack(messages, ctx)
+    for (const m of messages) {
+      if (m?.role !== "user") continue
+      const text = frozen.get(userKey(m))
+      if (!text) continue
+      const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : (m.content ?? [])
+      m.content = [...content, { type: "text", text: `\n\n${text}` }] // some APIs join the parts
     }
   })
 
